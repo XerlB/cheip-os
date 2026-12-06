@@ -1,0 +1,24 @@
+{
+  "name": "Mi MAX 3",
+  "codename": "xiaomi-nitrogen",
+  "arch": "aarch64",
+  "pmos_device": "xiaomi-nitrogen",
+  "status": "port",
+  "maintainer": "XerlB",
+  "works": [],
+  "missing": [
+    "display",
+    "touch",
+    "usb",
+    "charging",
+    "wifi",
+    "gpu",
+    "sensors",
+    "bluetooth",
+    "modem",
+    "audio",
+    "camera",
+    "suspend"
+  ],
+  "install": "fastboot"
+}

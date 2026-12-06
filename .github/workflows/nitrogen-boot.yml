@@ -1,0 +1,97 @@
+name: Mi MAX 3 boot image
+
+# Builds plain postmarketOS for the Xiaomi Mi MAX 3 (xiaomi-nitrogen): the
+# kernel with our device tree, and a boot.img to try with `fastboot boot`.
+# Nothing here contains vendor files. Output: artifact "nitrogen-boot".
+on:
+  workflow_dispatch:
+  push:
+    branches: [port/xiaomi-nitrogen]
+    paths: ["devices/xiaomi-nitrogen/**", ".github/workflows/nitrogen-boot.yml"]
+
+jobs:
+  dtb:
+    # Quick check (a few minutes): the device tree compiles
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-aarch64-linux-gnu bc bison flex libssl-dev device-tree-compiler
+      - name: Kernel source and our patches
+        run: |
+          TAG="$(grep -m1 '^pkgver=' <(curl -fsSL https://gitlab.postmarketos.org/postmarketOS/pmaports/-/raw/master/device/testing/linux-postmarketos-qcom-sdm660/APKBUILD) | cut -d= -f2)-sdm660"
+          echo "kernel tag v$TAG"
+          mkdir ksrc && curl -fsSL "https://github.com/sdm660-mainline/linux/archive/refs/tags/v$TAG.tar.gz" | tar -xz -C ksrc --strip-components=1
+          cd ksrc
+          for p in ../devices/xiaomi-nitrogen/kernel/*.patch; do patch -p1 < "$p"; done
+      - name: Compile the device tree
+        working-directory: ksrc
+        run: |
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- W=1 qcom/sdm636-xiaomi-nitrogen.dtb 2>&1 | tail -40
+          ls -la arch/arm64/boot/dts/qcom/sdm636-xiaomi-nitrogen.dtb
+
+  image:
+    needs: dtb
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: pmbootstrap
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git openssl python3 kpartx
+          git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git "$HOME/pmbootstrap"
+          mkdir -p "$HOME/.local/bin"
+          ln -s "$HOME/pmbootstrap/pmbootstrap.py" "$HOME/.local/bin/pmbootstrap"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo modprobe loop || true
+
+      - name: Configure
+        run: |
+          yes "" | pmbootstrap init || true
+          pmbootstrap config ui none
+          pmbootstrap config user pmos
+          WORK="$(pmbootstrap config work)"
+          echo "WORK=$WORK" >> "$GITHUB_ENV"
+          echo "APORTS=$(pmbootstrap config aports)" >> "$GITHUB_ENV"
+
+      - name: Local packages (device + kernel with our patch)
+        run: |
+          sh devices/xiaomi-nitrogen/build/prepare-aports.sh "$APORTS" "$PWD"
+          pmbootstrap config device xiaomi-nitrogen
+          pmbootstrap checksum linux-xiaomi-nitrogen device-xiaomi-nitrogen
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.WORK }}/cache_ccache_aarch64
+          key: ccache-nitrogen-${{ github.run_id }}
+          restore-keys: ccache-nitrogen-
+
+      - name: Build kernel and device package
+        run: |
+          pmbootstrap -y build --arch aarch64 linux-xiaomi-nitrogen device-xiaomi-nitrogen || { tail -n 80 "$WORK/log.txt"; exit 1; }
+
+      - name: Image
+        run: |
+          pmbootstrap -y install --zap --password pmos || { tail -n 80 "$WORK/log.txt"; exit 1; }
+          mkdir -p out
+          pmbootstrap export out
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nitrogen-boot
+          path: |
+            out/boot.img
+            out/xiaomi-nitrogen.img
+            out/*.img
+          if-no-files-found: error
+
+      - name: Log on failure
+        if: failure()
+        run: tail -n 200 "$WORK/log.txt" || true
