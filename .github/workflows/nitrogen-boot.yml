@@ -21,7 +21,8 @@ jobs:
           sudo apt-get install -y -q gcc-aarch64-linux-gnu bc bison flex libssl-dev device-tree-compiler
       - name: Kernel source and our patches
         run: |
-          TAG="$(grep -m1 '^pkgver=' <(curl -fsSL https://gitlab.postmarketos.org/postmarketOS/pmaports/-/raw/master/device/testing/linux-postmarketos-qcom-sdm660/APKBUILD) | cut -d= -f2)-sdm660"
+          git clone -q --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmaports.git pmaports
+          TAG="$(sed -n 's/^pkgver=//p' pmaports/device/testing/linux-postmarketos-qcom-sdm660/APKBUILD | head -1)-sdm660"
           echo "kernel tag v$TAG"
           mkdir ksrc && curl -fsSL "https://github.com/sdm660-mainline/linux/archive/refs/tags/v$TAG.tar.gz" | tar -xz -C ksrc --strip-components=1
           cd ksrc
