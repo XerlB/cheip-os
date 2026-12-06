@@ -6,7 +6,7 @@ lists are the ones the stock kernel uses; there is no public datasheet.
 
 Bring-up aids, off by default: the "debug" module parameter logs the
 panel's status registers after power on, "dsi_flags" overrides the DSI mode
-flags, and a debugfs directory lets a developer send raw commands, read
+flags, "settle_ms" is the wait after the init commands, and a debugfs directory lets a developer send raw commands, read
 registers and re-run the reset and init sequence by hand.
 
 ---
@@ -43,10 +43,10 @@ index 962f1da..6de8373 100644
  obj-$(CONFIG_DRM_PANEL_TPO_TPG110) += panel-tpo-tpg110.o
 diff --git a/drivers/gpu/drm/panel/panel-tianma-ili7807d.c b/drivers/gpu/drm/panel/panel-tianma-ili7807d.c
 new file mode 100644
-index 0000000..0c1e641
+index 0000000..3a3b56e
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-tianma-ili7807d.c
-@@ -0,0 +1,463 @@
+@@ -0,0 +1,476 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Tianma FHD (1080x2160) video mode panel with an Ilitek ILI7807D controller,
@@ -161,6 +161,16 @@ index 0000000..0c1e641
 +static bool debug;
 +module_param(debug, bool, 0644);
 +MODULE_PARM_DESC(debug, "Log the panel status registers after power on (bring-up aid)");
++
++/*
++ * The stock kernel waits 120 ms ("panel-on-dimming-delay") after the init
++ * commands before it lights the panel. Without any wait after the last
++ * command the picture stayed black here; reading the status registers
++ * (which takes a few ms) made it work, so the panel needs time to settle.
++ */
++static unsigned int settle_ms = 120;
++module_param(settle_ms, uint, 0644);
++MODULE_PARM_DESC(settle_ms, "Wait after the init commands, in ms (default 120)");
 +
 +static unsigned int dsi_flags;
 +module_param(dsi_flags, uint, 0444);
@@ -365,6 +375,9 @@ index 0000000..0c1e641
 +		regulator_bulk_disable(ARRAY_SIZE(ctx->supplies), ctx->supplies);
 +		return ret;
 +	}
++
++	if (settle_ms)
++		msleep(settle_ms);
 +
 +	if (debug)
 +		ili7807d_log_status(ctx, "after init");
