@@ -6,7 +6,7 @@ lists are the ones the stock kernel uses; there is no public datasheet.
 
 Bring-up aids, off by default: the "debug" module parameter logs the
 panel's status registers after power on, "dsi_flags" overrides the DSI mode
-flags, "settle_ms" is the wait after the init commands, and a debugfs directory lets a developer send raw commands, read
+flags, "settle_ms" and "coldstart_ms" tune the timing, and a debugfs directory lets a developer send raw commands, read
 registers and re-run the reset and init sequence by hand.
 
 ---
@@ -43,10 +43,10 @@ index 962f1da..6de8373 100644
  obj-$(CONFIG_DRM_PANEL_TPO_TPG110) += panel-tpo-tpg110.o
 diff --git a/drivers/gpu/drm/panel/panel-tianma-ili7807d.c b/drivers/gpu/drm/panel/panel-tianma-ili7807d.c
 new file mode 100644
-index 0000000..3a3b56e
+index 0000000..f8e65af
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-tianma-ili7807d.c
-@@ -0,0 +1,476 @@
+@@ -0,0 +1,500 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Tianma FHD (1080x2160) video mode panel with an Ilitek ILI7807D controller,
@@ -163,14 +163,21 @@ index 0000000..3a3b56e
 +MODULE_PARM_DESC(debug, "Log the panel status registers after power on (bring-up aid)");
 +
 +/*
-+ * The stock kernel waits 120 ms ("panel-on-dimming-delay") after the init
-+ * commands before it lights the panel. Without any wait after the last
-+ * command the picture stayed black here; reading the status registers
-+ * (which takes a few ms) made it work, so the panel needs time to settle.
++ * The panel needs the picture stream soon after its init commands: with a
++ * 120 ms wait it went back to sleep by itself. Kept as a tuning knob.
 + */
-+static unsigned int settle_ms = 120;
++static unsigned int settle_ms;
 +module_param(settle_ms, uint, 0644);
-+MODULE_PARM_DESC(settle_ms, "Wait after the init commands, in ms (default 120)");
++MODULE_PARM_DESC(settle_ms, "Wait after the init commands, in ms (default 0)");
++
++/*
++ * The stock bootloader leaves the panel powered and running. The first
++ * start after boot stayed black unless the panel went through a full power
++ * cycle first, like the unprepare + prepare that a screen off/on does.
++ */
++static unsigned int coldstart_ms = 200;
++module_param(coldstart_ms, uint, 0644);
++MODULE_PARM_DESC(coldstart_ms, "Power-off time of the panel before the first start, in ms, 0 = skip (default 200)");
 +
 +static unsigned int dsi_flags;
 +module_param(dsi_flags, uint, 0444);
@@ -184,6 +191,7 @@ index 0000000..3a3b56e
 +	struct regulator_bulk_data supplies[ARRAY_SIZE(ili7807d_supply_names)];
 +	struct gpio_desc *reset_gpio;
 +	struct dentry *debugfs;
++	bool powered_once;
 +};
 +
 +static inline struct ili7807d *to_ili7807d(struct drm_panel *panel)
@@ -366,6 +374,22 @@ index 0000000..3a3b56e
 +		return ret;
 +	}
 +	msleep(5);
++
++	if (!ctx->powered_once) {
++		ctx->powered_once = true;
++		if (coldstart_ms) {
++			ili7807d_send(ctx, ili7807d_off_cmds, ARRAY_SIZE(ili7807d_off_cmds));
++			gpiod_set_value_cansleep(ctx->reset_gpio, 1);
++			regulator_bulk_disable(ARRAY_SIZE(ctx->supplies), ctx->supplies);
++			msleep(coldstart_ms);
++			ret = regulator_bulk_enable(ARRAY_SIZE(ctx->supplies), ctx->supplies);
++			if (ret < 0) {
++				dev_err(dev, "failed to enable regulators: %d\n", ret);
++				return ret;
++			}
++			msleep(5);
++		}
++	}
 +
 +	ili7807d_reset(ctx);
 +
