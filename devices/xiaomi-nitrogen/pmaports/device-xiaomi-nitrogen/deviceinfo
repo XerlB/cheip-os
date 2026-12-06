@@ -13,7 +13,7 @@ deviceinfo_arch="aarch64"
 deviceinfo_flash_kernel_on_update="true"
 
 # Device related
-deviceinfo_drm="false"
+deviceinfo_drm="true"
 deviceinfo_chassis="handset"
 deviceinfo_external_storage="true"
 deviceinfo_screen_width="1080"

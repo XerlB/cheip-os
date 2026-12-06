@@ -33,6 +33,14 @@ jobs:
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- W=1 qcom/sdm636-xiaomi-nitrogen.dtb 2>&1 | tail -40
           ls -la arch/arm64/boot/dts/qcom/sdm636-xiaomi-nitrogen.dtb
+      - name: Compile the panel driver
+        working-directory: ksrc
+        run: |
+          ./scripts/config -e DRM -e DRM_MIPI_DSI -e BACKLIGHT_CLASS_DEVICE -m DRM_PANEL_TIANMA_ILI7807D
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          grep -E "DRM_PANEL_TIANMA_ILI7807D|CONFIG_DRM_MIPI_DSI" .config
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- W=1 drivers/gpu/drm/panel/panel-tianma-ili7807d.o 2>&1 | tail -40
+          test -f drivers/gpu/drm/panel/panel-tianma-ili7807d.o
 
   image:
     needs: dtb

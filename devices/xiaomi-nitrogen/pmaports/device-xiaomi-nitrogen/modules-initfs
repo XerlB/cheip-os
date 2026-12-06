@@ -1,0 +1,3 @@
+# loaded in the initramfs so the screen works early
+msm
+panel-tianma-ili7807d
