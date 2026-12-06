@@ -1,6 +1,6 @@
 # Reference: <https://postmarketos.org/devicepkg>
 # Based on device-xiaomi-tulip (MIT), pmaports.
-maintainer="XerlB"
+maintainer="XerlB <XerlB@users.noreply.github.com>"
 pkgname=device-xiaomi-nitrogen
 pkgdesc="Xiaomi Mi MAX 3"
 pkgver=1
