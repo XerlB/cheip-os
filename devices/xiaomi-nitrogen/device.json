@@ -5,11 +5,13 @@
   "pmos_device": "xiaomi-nitrogen",
   "status": "port",
   "maintainer": "XerlB",
-  "works": [],
+  "works": [
+    "usb",
+    "storage"
+  ],
   "missing": [
     "display",
     "touch",
-    "usb",
     "charging",
     "wifi",
     "gpu",
@@ -20,5 +22,6 @@
     "camera",
     "suspend"
   ],
-  "install": "fastboot"
+  "install": "fastboot",
+  "notes": "Boots from RAM with 'fastboot boot' (needs a USB 2 hub or port on some PCs). Screen is a Tianma ILI7807D panel; only the simple framebuffer is used so far. The stock bootloader needs qcom,msm-id/board-id/pmic-id in the device tree."
 }

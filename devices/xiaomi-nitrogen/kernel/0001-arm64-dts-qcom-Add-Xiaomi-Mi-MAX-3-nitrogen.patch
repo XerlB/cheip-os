@@ -8,6 +8,8 @@ only what is needed to boot to a console:
  - simple framebuffer at 0x9d400000 (the stock bootloader's splash memory,
    1080x2160), no display driver yet
  - eMMC, SD card, USB (peripheral), power and volume buttons, regulators
+ - qcom,msm-id / board-id / pmic-id, which the stock bootloader needs to
+   accept the appended device tree
 
 Everything else is disabled on purpose and will be added one part at a
 time: touch (Goodix GT9xx, i2c4 0x5d), panel, battery and charger, Wi-Fi,
@@ -32,7 +34,7 @@ new file mode 100644
 index 0000000..6930f6f
 --- /dev/null
 +++ b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-nitrogen.dts
-@@ -0,0 +1,461 @@
+@@ -0,0 +1,470 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +// SPDX-FileCopyrightText: 2026 Cheip OS contributors
 +//
@@ -58,6 +60,15 @@ index 0000000..6930f6f
 +/ {
 +	model = "Xiaomi Mi MAX 3";
 +	compatible = "xiaomi,nitrogen", "qcom,sdm636";
++
++	/*
++	 * The stock Xiaomi bootloader (ABL) picks the device tree appended to
++	 * the kernel by these IDs, copied from the stock nitrogen device tree.
++	 * Without them it refuses to boot the image.
++	 */
++	qcom,msm-id = <0x159 0x00>;
++	qcom,board-id = <0x20 0x00>;
++	qcom,pmic-id = <0x1001b 0x101011a 0x00 0x00 0x1001b 0x201011a 0x00 0x00>;
 +	chassis-type = "handset";
 +
 +	aliases {
