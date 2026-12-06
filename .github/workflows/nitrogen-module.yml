@@ -1,0 +1,43 @@
+name: Mi MAX 3 panel module
+
+# Quick loop for the screen driver: builds only panel-tianma-ili7807d.ko
+# against the same kernel source and config as the boot image (a few
+# minutes instead of an hour). The .ko is loaded into the running phone.
+on:
+  workflow_dispatch:
+  push:
+    branches: [port/xiaomi-nitrogen]
+    paths: ["devices/xiaomi-nitrogen/kernel/0002-*", "devices/xiaomi-nitrogen/kernel/nitrogen.config", ".github/workflows/nitrogen-module.yml"]
+
+jobs:
+  module:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang lld llvm bc bison flex libssl-dev libelf-dev dwarves
+      - name: Kernel source, patches, config
+        run: |
+          git clone -q --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmaports.git pmaports
+          PK=pmaports/device/testing/linux-postmarketos-qcom-sdm660
+          TAG="$(sed -n 's/^pkgver=//p' $PK/APKBUILD | head -1)-sdm660"
+          mkdir ksrc && curl -fsSL "https://github.com/sdm660-mainline/linux/archive/refs/tags/v$TAG.tar.gz" | tar -xz -C ksrc --strip-components=1
+          cd ksrc
+          for p in ../devices/xiaomi-nitrogen/kernel/*.patch; do patch -p1 < "$p"; done
+          cp ../$PK/config-postmarketos-qcom-sdm660.aarch64 .config
+          cat ../devices/xiaomi-nitrogen/kernel/nitrogen.config >> .config
+          make ARCH=arm64 LLVM=1 olddefconfig
+          grep -E "DRM_PANEL_TIANMA|CONFIG_CFI=|MODVERSIONS|LOCALVERSION=" .config
+      - name: Build the module
+        working-directory: ksrc
+        run: |
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/gpu/drm/panel modules 2>&1 | tail -30
+          cat include/config/kernel.release
+          modinfo drivers/gpu/drm/panel/panel-tianma-ili7807d.ko | grep -E "vermagic|name|parm"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panel-module
+          path: ksrc/drivers/gpu/drm/panel/panel-tianma-ili7807d.ko
