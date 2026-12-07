@@ -7,10 +7,10 @@
   "maintainer": "XerlB",
   "works": [
     "usb",
-    "storage"
+    "storage",
+    "display"
   ],
   "missing": [
-    "display",
     "touch",
     "charging",
     "wifi",
@@ -23,5 +23,5 @@
     "suspend"
   ],
   "install": "fastboot",
-  "notes": "Boots from RAM with 'fastboot boot' (needs a USB 2 hub or port on some PCs). Screen is a Tianma ILI7807D panel; only the simple framebuffer is used so far. The stock bootloader needs qcom,msm-id/board-id/pmic-id in the device tree."
+  "notes": "Boots from RAM with 'fastboot boot' (needs a USB 2 hub or port on some PCs). Screen is a Tianma ILI7807D panel; display works with a new panel driver (panel-tianma-ili7807d). The stock bootloader needs qcom,msm-id/board-id/pmic-id in the device tree."
 }
