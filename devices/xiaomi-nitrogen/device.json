@@ -2,18 +2,23 @@
   "name": "Mi MAX 3",
   "codename": "xiaomi-nitrogen",
   "arch": "aarch64",
+  "chip": "Snapdragon 636 (SDM636)",
+  "ram": "6 GB",
   "pmos_device": "xiaomi-nitrogen",
   "status": "port",
   "maintainer": "XerlB",
   "works": [
-    "usb",
-    "storage",
     "display",
     "touch",
+    "gpu",
     "charging",
     "battery",
-    "gpu",
-    "sensors"
+    "usb",
+    "storage",
+    "sensors",
+    "flashlight",
+    "power-key",
+    "volume-keys"
   ],
   "missing": [
     "wifi",
@@ -21,8 +26,10 @@
     "modem",
     "audio",
     "camera",
-    "suspend"
+    "suspend",
+    "cpufreq",
+    "rotation"
   ],
   "install": "fastboot",
-  "notes": "Boots from RAM with 'fastboot boot' (needs a USB 2 hub or port on some PCs). Screen is a Tianma ILI7807D panel; display works with a new panel driver (panel-tianma-ili7807d). The stock bootloader needs qcom,msm-id/board-id/pmic-id in the device tree. Battery 5500 mAh via the PM660 charger and fuel gauge; the second (SMB1351) parallel charger is not used yet. GPU (Adreno 509) renders at 60 fps. Wi-Fi is paused, see NOTES.md. Cheip OS runs (Skia on the GPU). No CPU frequency scaling on SDM636 in mainline yet, so it is a bit slow."
+  "notes": "Cheip OS starts by itself from the boot partition, root filesystem on userdata. Skia on the Adreno 509. No CPU frequency scaling for this chip in mainline yet, so it is a bit slow. Wi-Fi is not working. See README.md."
 }

@@ -13,7 +13,7 @@ rm -rf "$DST"; cp -r "$SRC" "$DST"
 mv "$DST/config-postmarketos-qcom-sdm660.aarch64" "$DST/config-xiaomi-nitrogen.aarch64"
 cp "$DEV"/kernel/*.patch "$DST/"
 # optional extra config lines for this device, one per line (CONFIG_X=y)
-[ -f "$DEV/kernel/nitrogen.config" ] && cat "$DEV/kernel/nitrogen.config" >> "$DST/config-xiaomi-nitrogen.aarch64"
+[ -f "$DEV/kernel/config-additions" ] && cat "$DEV/kernel/config-additions" >> "$DST/config-xiaomi-nitrogen.aarch64"
 
 A="$DST/APKBUILD"
 sed -i 's|^_flavor=.*|_flavor="xiaomi-nitrogen"|' "$A"

@@ -27,7 +27,7 @@ jobs:
           cd ksrc
           for p in ../devices/xiaomi-nitrogen/kernel/*.patch; do patch -p1 < "$p"; done
           cp ../$PK/config-postmarketos-qcom-sdm660.aarch64 .config
-          cat ../devices/xiaomi-nitrogen/kernel/nitrogen.config >> .config
+          cat ../devices/xiaomi-nitrogen/kernel/config-additions >> .config
           make ARCH=arm64 LLVM=1 olddefconfig
           grep -E "DRM_PANEL_TIANMA|CONFIG_CFI=|MODVERSIONS|LOCALVERSION=" .config
       - name: Build the modules and the device tree

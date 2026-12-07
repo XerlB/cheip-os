@@ -1,4 +1,39 @@
-# Mi MAX 3 port notes
+# Xiaomi Mi MAX 3 (`xiaomi-nitrogen`)
+
+Snapdragon 636, 6 GB RAM, Adreno 509, 6.9" 1080x2160 LCD. postmarketOS with the
+sdm660-mainline kernel plus the patches in `kernel/`.
+
+## Status
+
+| Works | Not yet |
+|---|---|
+| Screen, touch, GPU | Wi-Fi |
+| Charging, battery level | Bluetooth, audio (not tried) |
+| USB, storage | Calls, SMS, mobile data |
+| Sensors (detected; no auto-rotate) | Camera |
+| Flashlight, power and volume keys | Deep sleep, CPU frequency scaling |
+
+Updates over the air have not been tried: do not install them on this phone yet.
+
+Only the Tianma (ILI7807D) screen is supported. A Mi MAX 3 with another panel
+will stay black.
+
+## Install
+
+This erases Android and everything on the phone. Back it up first, and keep a
+copy of the original `boot.img` from your MIUI fastboot ROM.
+
+1. Unlock the bootloader (Xiaomi's Mi Unlock).
+2. Get `boot.img` and `xiaomi-nitrogen.img` from the same build (they only work
+   together).
+3. With the phone off, hold Volume Down + Power until FASTBOOT appears.
+4. `fastboot flash userdata xiaomi-nitrogen.img`
+5. `fastboot flash boot boot.img`
+6. `fastboot reboot`
+
+If `fastboot` does not see the phone, try a USB hub or another port.
+
+Back to Android: flash the MIUI fastboot ROM.
 
 ## Wi-Fi (paused, not working yet)
 
@@ -22,7 +57,7 @@
   merged). The cores run at the bootloader's clocks.
 - Measured: CPUs 0 and 5-7 about 45% faster than 1-4 (`cpu_capacity` says
   otherwise). shell.env keeps the shell on them; a udev rule keeps the GPU
-  at 370 MHz or more. The user found this clearly better.
+  at 370 MHz or more. Clearly smoother in use.
 
 ## Text corruption (fixed)
 

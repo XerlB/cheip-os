@@ -2,8 +2,6 @@
 # Lumia 735: the Wi-Fi firmware is not free to redistribute, but the phone
 # already has it in its Windows Phone partition. Copy it once from MainOS
 # (read only) and start the Wi-Fi core. Everything goes to the Log app.
-# Lumia only: it works directly on that phone's hardware (other ports: do nothing)
-grep -qa "microsoft," /proc/device-tree/compatible 2>/dev/null || exit 0
 FW=/lib/firmware/qcom/msm8926/microsoft/superman
 NV=/lib/firmware/wlan/prima/WCNSS_qcom_wlan_nv.bin
 LOG=/var/log/cheip-firmware.txt

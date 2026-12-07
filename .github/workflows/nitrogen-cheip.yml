@@ -61,12 +61,6 @@ jobs:
           echo "WORK=$WORK" >> "$GITHUB_ENV"
           echo "APORTS=$(pmbootstrap config aports)" >> "$GITHUB_ENV"
 
-      - name: Local packages (device + kernel with our patch)
-        run: |
-          sh devices/xiaomi-nitrogen/build/prepare-aports.sh "$APORTS" "$PWD"
-          pmbootstrap config device xiaomi-nitrogen
-          pmbootstrap checksum linux-xiaomi-nitrogen device-xiaomi-nitrogen
-
       - uses: actions/download-artifact@v4
         with:
           name: shell-aarch64
@@ -97,7 +91,7 @@ jobs:
 
       - name: Build kernel and device package
         run: |
-          pmbootstrap -y build --arch aarch64 linux-xiaomi-nitrogen device-xiaomi-nitrogen || { tail -n 80 "$WORK/log.txt"; exit 1; }
+          sh devices/xiaomi-nitrogen/build.sh "$APORTS" "$PWD" || { tail -n 80 "$WORK/log.txt"; exit 1; }
 
       - name: Build Cheip OS
         run: |
