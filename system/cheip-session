@@ -48,6 +48,23 @@ for v in 3.0 4.0; do
 	fi
 done
 
+# A real display driver (a DSI panel on the GPU's own DRM card, not the
+# Lumia's boot framebuffer): normal DRM/KMS, and a scale that gives the same
+# 360 logical points on a 1080 pixel wide screen
+DSI=$(ls -d /sys/class/drm/card*-DSI-* 2>/dev/null | head -n 1)
+if [ -z "$SLINT_BACKEND" ] && [ -n "$DSI" ]; then
+	if [ ! -e /var/lib/cheip/gpu-ui-off ] && [ -e /dev/dri/renderD128 ]; then
+		case "$(cat /var/lib/cheip/renderer 2>/dev/null)" in
+		femtovg) export SLINT_BACKEND=linuxkms-femtovg ;;
+		*) export SLINT_BACKEND=linuxkms-skia-opengl ;;
+		esac
+	else
+		export SLINT_BACKEND=linuxkms-software
+	fi
+	W=$(head -n 1 "$DSI/modes" 2>/dev/null | cut -dx -f1)
+	[ -z "$SLINT_SCALE_FACTOR" ] && [ "${W:-0}" -ge 1000 ] && export SLINT_SCALE_FACTOR=3
+fi
+
 if [ -z "$SLINT_BACKEND" ]; then
 	if [ ! -e /var/lib/cheip/gpu-ui-off ] && [ -e /dev/dri/renderD128 ]; then
 		# GPU (Adreno 305B) straight to the display pipe, see mdpdisplay.rs

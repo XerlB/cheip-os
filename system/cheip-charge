@@ -13,6 +13,8 @@
 #
 # Turn it off: touch /var/lib/cheip/charge-off
 
+# Lumia only: it works directly on that phone's hardware (other ports: do nothing)
+grep -qa "microsoft," /proc/device-tree/compatible 2>/dev/null || exit 0
 LOG=/var/log/cheip-charge.txt
 [ -e /var/lib/cheip/charge-off ] && exit 0
 mountpoint -q /sys/kernel/debug || mount -t debugfs none /sys/kernel/debug 2>/dev/null

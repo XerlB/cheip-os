@@ -5,6 +5,8 @@
 # Runs once per boot, after the shell is up. If a previous attempt never
 # finished (the phone froze or rebooted while loading the driver), the marker is
 # still there and the GPU is skipped: delete it to try again.
+# Lumia only: it works directly on that phone's hardware (other ports: do nothing)
+grep -qa "microsoft," /proc/device-tree/compatible 2>/dev/null || exit 0
 LOG=/var/log/cheip-gpu.txt
 DIR=/var/lib/cheip
 MARK=$DIR/gpu-trying

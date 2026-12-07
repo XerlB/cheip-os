@@ -109,6 +109,8 @@ package() {
 	# tree against 6.16.12), loaded by alias from the DT. cheip-voice holds
 	# the CS-Voice PCM open while a call runs
 	for f in kernel/prebuilt/6.16.12/*.ko; do
+		# built for the Lumia kernel (armv7)
+		[ "$CARCH" = armv7 ] || break
 		install -Dm644 "$f" "$pkgdir"/lib/modules/6.16.12/extra/cheip/"$(basename "$f")"
 	done
 	install -Dm755 system/cheip-voice "$pkgdir"/usr/libexec/cheip-voice
