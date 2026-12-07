@@ -22,6 +22,128 @@ STABLE_VER = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site")
 SRC = os.path.join(ROOT, "src")
 DEVICES = json.load(open(os.path.join(ROOT, "devices.json")))["devices"]
+
+
+# Ports are listed by themselves, nobody edits devices.json for them: every
+# devices/<codename>/ folder on main and every open pull request labelled
+# "device" shows up as "In progress" until site/devices.json lists it as
+# ready. Pull request files are someone else's text: only short, cleaned
+# strings are taken from them, and nothing of theirs is run.
+FEATURES = {
+    "display": ("Display", "Schermo"), "touch": ("Touch", "Touch"), "wifi": ("Wi-Fi", "Wi-Fi"),
+    "bluetooth": ("Bluetooth", "Bluetooth"), "audio": ("Sound", "Audio"), "audio-speaker": ("Speaker", "Altoparlante"),
+    "charging": ("Charging", "Ricarica"), "battery": ("Battery level", "Livello batteria"), "gpu": ("GPU graphics", "Grafica GPU"),
+    "gpu-ui": ("GPU interface", "Interfaccia su GPU"), "rotation": ("Rotation", "Rotazione"), "usb": ("USB", "USB"),
+    "vibration": ("Vibration", "Vibrazione"), "modem": ("Calls, SMS and data", "Chiamate, SMS e dati"),
+    "camera": ("Camera", "Fotocamera"), "suspend": ("Deep sleep", "Sospensione profonda"),
+    "ambient-light": ("Light sensor", "Sensore di luce"), "proximity": ("Proximity sensor", "Sensore di prossimità"),
+    "compass": ("Compass", "Bussola"), "backlight": ("Backlight", "Retroilluminazione"), "keyboard": ("Keyboard", "Tastiera"),
+    "video-decode": ("Video decoding", "Decodifica video"), "usb-networking": ("USB networking", "Rete via USB"), "sensors": ("Sensors", "Sensori"),
+    "storage": ("Storage", "Memoria"), "microsd": ("microSD", "microSD"), "emmc": ("Internal storage", "Memoria interna"), "gps": ("GPS", "GPS"), "nfc": ("NFC", "NFC"),
+}
+
+
+def _hw(info):
+    """works and missing of a device.json: feature ids, cleaned"""
+    def f(k):
+        v = info.get(k) if isinstance(info, dict) else None
+        return [x for x in (_clean(i, 30) for i in v[:40]) if x] if isinstance(v, list) else []
+    return {"works": f("works"), "missing": f("missing")}
+
+
+def _hw_text(ids, lang):
+    return ", ".join(FEATURES[i][lang == "it"] if i in FEATURES else i.replace("-", " ") for i in ids)
+
+
+def _hw_fill(d):
+    """the installer shows works and missing as text: from the feature lists when the device has none written"""
+    hw = d.get("hw") or {}
+    if not d.get("works") and hw.get("works"):
+        d["works"] = {"en": _hw_text(hw["works"], "en"), "it": _hw_text(hw["works"], "it")}
+    if not d.get("missing") and hw.get("missing"):
+        d["missing"] = {"en": _hw_text(hw["missing"], "en"), "it": _hw_text(hw["missing"], "it")}
+    return d
+
+
+CODE = re.compile(r"[a-z0-9][a-z0-9._-]{0,60}")
+
+
+def _clean(v, n=60):
+    return re.sub(r"[^\w ()./+'-]", "", str(v), flags=re.ASCII)[:n].strip() if isinstance(v, str) else ""
+
+
+def _port(code, info):
+    name = _clean(info.get("name")).split(" (")[0] or code
+    maker = name.split()[0] if " " in name else ""
+    m = info.get("match") if isinstance(info.get("match"), dict) else {}
+    match = {k: [_clean(x, 30) for x in (m.get(k) or [])[:8] if _clean(x, 30)] for k in ("usb", "fastboot")}
+    match["fastboot"] = match["fastboot"] or [code]
+    return {"id": code, "folder": code, "name": name, "maker": maker, "status": "progress",
+            "install": None, "match": match, "works": None, "missing": None}
+
+
+def _gh(path):
+    import urllib.request
+    req = urllib.request.Request("https://api.github.com/repos/cheipstudio-cmyk/cheip-os/" + path,
+                                 headers={"Accept": "application/vnd.github+json", "User-Agent": "cheip-site"})
+    if os.environ.get("GITHUB_TOKEN"):
+        req.add_header("Authorization", "Bearer " + os.environ["GITHUB_TOKEN"])
+    return json.load(urllib.request.urlopen(req, timeout=20))
+
+
+def ports_in_progress():
+    known = {d.get("folder") or d["id"] for d in DEVICES}
+    found = {}
+    top = os.path.join(ROOT, "..", "devices")
+    for code in sorted(os.listdir(top)):
+        f = os.path.join(top, code, "device.json")
+        if CODE.fullmatch(code) and os.path.isfile(f):
+            try:
+                found[code] = json.load(open(f))
+            except ValueError:
+                pass
+    # merged into Cheip OS: "Testing" until the owner marks it ready
+    for d in DEVICES:
+        if d.get("folder") in found and d["status"] != "ready":
+            d["maintainer"] = _clean(found[d["folder"]].get("maintainer"), 40)
+            d["status"] = "testing"
+        if d.get("folder") in found:
+            d["hw"] = _hw(found[d["folder"]])
+            _hw_fill(d)
+    prs = {}
+    out = [_hw_fill(_port(c, i) | {"maintainer": _clean(i.get("maintainer"), 40), "status": "testing", "hw": _hw(i)}) for c, i in found.items() if c not in known]
+
+    # the Telegram bot reads this list from the site: devices, merged ports,
+    # what works on each (feature names from its device.json)
+    def feats(code, k):
+        v = found.get(code, {}).get(k)
+        return [_clean(x, 30) for x in v[:40] if _clean(x, 30)] if isinstance(v, list) else []
+    bot = [{k: d.get(k) for k in ("id", "name", "maker", "status", "maintainer", "folder")}
+           | {"works": feats(d.get("folder"), "works"), "missing": feats(d.get("folder"), "missing")} for d in DEVICES + out]
+    json.dump({"devices": bot}, open(os.path.join(ROOT, "ports.json"), "w"), ensure_ascii=False, indent=1)
+    try:
+        for pr in _gh("pulls?state=open&per_page=100"):
+            if not any(l["name"] == "device" for l in pr["labels"]):
+                continue
+            files = [f["filename"] for f in _gh(f"pulls/{pr['number']}/files?per_page=100")]
+            codes = {f.split("/")[1] for f in files if f.startswith("devices/") and f.count("/") >= 2}
+            for code in codes:
+                if CODE.fullmatch(code) and code not in found and code not in prs:
+                    info = {}
+                    try:
+                        import base64
+                        c = _gh(f"contents/devices/{code}/device.json?ref={pr['head']['sha']}")
+                        if c.get("size", 0) < 20000:
+                            info = json.loads(base64.b64decode(c["content"]))
+                    except Exception:
+                        pass
+                    prs[code] = info if isinstance(info, dict) else {}
+    except Exception as e:
+        print("open pull requests not read:", e, file=sys.stderr)
+    return out + [_hw_fill(_port(c, i) | {"maintainer": _clean(i.get("maintainer"), 40), "hw": _hw(i)}) for c, i in prs.items() if c not in known]
+
+
+DEVICES += ports_in_progress()
 IT = json.load(open(os.path.join(SRC, "it.json")))
 GH = "https://github.com/cheipstudio-cmyk/cheip-os"
 TG = "https://t.me/cheipos"
@@ -33,6 +155,8 @@ STAR = ("<svg viewBox='0 0 100 100' aria-hidden='true'><path fill='#9fe0cf' d='"
 STATUS = {
     "ready": ("Ready", "Pronto"),
     "preview": ("Preview", "Anteprima"),
+    "progress": ("In progress", "In corso"),
+    "testing": ("Testing", "In test"),
     "next": ("Next", "Il prossimo"),
     "planned": ("Planned", "In programma"),
 }
@@ -71,16 +195,6 @@ WORKS = [
         ("Keyboard with copy, paste and a clipboard", "Tastiera con copia, incolla e appunti"),
         ("Battery page, RAM and compressed swap", "Pagina batteria, RAM e swap compresso"),
         ("Updates over the air, signed", "Aggiornamenti via rete, firmati"),
-        ("Windows 10 Mobile stays on the phone, next to Cheip OS", "Windows 10 Mobile resta sul telefono, accanto a Cheip OS"),
-    ]),
-    (("Connections and sound", "Connessioni e audio"), [
-        ("Wi-Fi", "Wi-Fi"),
-        ("Bluetooth: headphones, speakers, cars", "Bluetooth: cuffie, casse, auto"),
-        ("USB file transfer to a PC, microSD", "Trasferimento file USB col PC, microSD"),
-        ("Loudspeaker, earpiece, wired headphones", "Altoparlante, capsula, cuffie col filo"),
-        ("Volume keys, ringtones, alarms, system sounds", "Tasti volume, suonerie, sveglie, suoni di sistema"),
-        ("Vibration", "Vibrazione"),
-        ("Charging with its own sounds", "Ricarica con i suoi suoni"),
     ]),
     (("Apps", "App"), [
         ("Store with Android and Linux apps", "Store con app Android e Linux"),
@@ -105,7 +219,16 @@ def works_html(p):
     groups = "".join(
         f'<div><h3>{t(*g)}</h3><ul>' + "".join(f"<li>{t(*i)}</li>" for i in items) + "</ul></div>"
         for g, items in WORKS)
-    soon = "".join(f"<li>{t(*i)}</li>" for i in SOON)
+    def card(d):
+        hw = d.get("hw") or {}
+        chips = lambda ids, c: "".join(f'<li class="{c}">{html.escape(FEATURES[i][p.lang == "it"] if i in FEATURES else i.replace("-", " "))}</li>' for i in ids)
+        by = f' <span class="by">{t("by", "di")} {html.escape(d["maintainer"])}</span>' if d.get("maintainer") else ""
+        body = ((f'<p class="lbl">{t("Works", "Funziona")}</p><ul>{chips(hw["works"], "ok")}</ul>' if hw.get("works") else "")
+                + (f'<p class="lbl">{t("Not yet", "Non ancora")}</p><ul>{chips(hw["missing"], "no")}</ul>' if hw.get("missing") else "")
+                if hw.get("works") or hw.get("missing")
+                else f'<p>{t("The list arrives with the port.", "La lista arriva col port.")}</p>')
+        return (f'<article><h3>{html.escape(d["name"])}</h3><p class="meta"><span class="st {d["status"]}">{t(*STATUS[d["status"]])}</span>{by}</p>{body}</article>')
+    cards = "".join(card(d) for d in DEVICES)
     land = "".join(f'<figure><img src="{p.up}img/r/{f}.webp" alt="{t(en, it)}" loading="lazy" width="1400" height="800"><figcaption>{t(en, it)}</figcaption></figure>' for f, en, it in LAND)
     return f"""
 <section class="side dark" id="landscape">
@@ -120,14 +243,12 @@ def works_html(p):
 
 <section class="works" id="works">
   <div class="wrap">
-    <h2>{t('What works today.', 'Cosa funziona oggi.')}</h2>
-    <p class="lede">{t('On the Lumia 735, the first device with official support. Every device gets its own list as it arrives.', 'Sul Lumia 735, il primo dispositivo supportato ufficialmente. Ogni dispositivo avrà la sua lista quando arriva.')}</p>
+    <h2>{t('What works, device by device.', 'Cosa funziona, dispositivo per dispositivo.')}</h2>
+    <p class="lede">{t('The hardware changes from device to device: whoever ports one keeps its list up to date.', 'L’hardware cambia da dispositivo a dispositivo: chi lo porta tiene aggiornata la sua lista.')}</p>
+    <div class="dcards">{cards}</div>
+    <h2 class="every">{t('On every device.', 'Su ogni dispositivo.')}</h2>
+    <p class="lede">{t('The system and the apps are the same everywhere.', 'Il sistema e le app sono uguali ovunque.')}</p>
     <div class="wgrid">{groups}</div>
-    <div class="soon">
-      <h3>{t('Almost there', 'Quasi pronto')}</h3>
-      <ul>{soon}</ul>
-      <p>{t('Calls, SMS, data and GPS all go through the modem. The call audio is already in place: what is left is starting the modem.', 'Chiamate, SMS, dati e GPS passano tutti dal modem. L’audio delle chiamate è già pronto: manca l’avvio del modem.')}</p>
-    </div>
   </div>
 </section>
 """
@@ -470,9 +591,11 @@ def install(p):
             print("Missing Italian for:\n  " + "\n  ".join(sorted(set(tr.missing))), file=sys.stderr)
             sys.exit(1)
         body = "".join(tr.out)
-    devs = json.dumps([{k: d.get(k) for k in ("id", "name", "maker", "status", "install", "match", "works", "missing")} for d in DEVICES])
+    devs = json.dumps([{k: d.get(k) for k in ("id", "name", "maker", "status", "install", "match", "works", "missing")} for d in DEVICES]).replace("<", "\\u003c")
     st = json.dumps({k: t(*v) for k, v in STATUS.items()})
-    pick = "".join(f'<button type="button" data-id="{d["id"]}">{html.escape(d["name"])}</button>' for d in DEVICES)
+    pick = "".join(f'<button type="button" data-id="{html.escape(d["id"])}">{html.escape(d["name"])}'
+                   + ("" if d["status"] == "ready" else f' <span class="st {d["status"]}">{t(*STATUS[d["status"]])}</span>')
+                   + '</button>' for d in DEVICES)
     out = head(p, t("Install Cheip OS", "Installa Cheip OS"),
                t("Connect your phone: the installer finds it and puts Cheip OS on it from the browser.", "Collega il telefono: l’installer lo riconosce e ci mette Cheip OS dal browser."),
                f'<link rel="stylesheet" href="{p.up}install.css">\n')
@@ -496,6 +619,10 @@ def install(p):
   <div class="wrap">
     <h2 id="other-name"></h2>
     <p class="lede" id="other-text"></p>
+    <div class="lists" id="other-lists" hidden>
+      <div id="other-w"><h3>{t('Works', 'Funziona')}</h3><p id="other-works"></p></div>
+      <div id="other-m"><h3>{t('Not yet', 'Non ancora')}</h3><p id="other-missing"></p></div>
+    </div>
     <div class="btns">
       <a class="btn ink" href="{GH}/issues/new?template=device.yml">{t('Ask for this phone', 'Chiedi questo telefono')}</a>
       <a class="btn ghost" style="color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--line)" href="{GH}/blob/main/docs/{t('PORT-WITH-CLAUDE.md', 'PORT-WITH-CLAUDE.it.md')}">{t('Port it yourself with Claude', 'Portalo tu con Claude')}</a>
@@ -528,6 +655,7 @@ window.CHEIP_LANG = "{p.lang}";
   const $ = (s) => document.getElementById(s);
   const say = {{
     soon: {json.dumps(t('Cheip OS is not ready for this phone yet. Ask for it and you hear first when it is, or help bring it there.', 'Cheip OS non è ancora pronto per questo telefono. Chiedilo e lo saprai per primo, oppure aiuta a portarlo.'))},
+    testing: {json.dumps(t('This port is in Cheip OS and whoever ports it is working on it. It joins the installer once it is ready and its install steps are tested.', 'Questo port è dentro Cheip OS e chi lo porta ci sta lavorando. Arriva nell’installer quando è pronto e i passaggi di installazione sono provati.'))},
     ready: {json.dumps(t('Cheip OS is ready for this phone. Follow the steps below.', 'Cheip OS è pronto per questo telefono. Segui i passaggi qui sotto.'))},
     unknown: {json.dumps(t('This phone is not in the list yet. Ask for it: any phone with an unlockable bootloader can get Cheip OS.', 'Questo telefono non è ancora nella lista. Chiedilo: qualsiasi telefono con bootloader sbloccabile può avere Cheip OS.'))},
     nousb: {json.dumps(t('This browser cannot see USB devices. Open the page in Chrome or Edge on a PC.', 'Questo browser non vede i dispositivi USB. Apri la pagina in Chrome o Edge su un PC.'))},
@@ -554,7 +682,12 @@ window.CHEIP_LANG = "{p.lang}";
       setTimeout(() => $("lumia-735-panel").scrollIntoView({{ behavior: "smooth" }}), 60);
     }} else {{
       $("other-name").textContent = d.name;
-      $("other-text").textContent = say.soon;
+      $("other-text").textContent = d.status === "testing" ? say.testing : say.soon;
+      $("other-lists").hidden = !(d.works || d.missing);
+      $("other-works").textContent = d.works ? d.works[L] : "";
+      $("other-w").hidden = !d.works;
+      $("other-m").hidden = !d.missing;
+      $("other-missing").textContent = d.missing ? d.missing[L] : "";
       setTimeout(() => $("other").scrollIntoView({{ behavior: "smooth" }}), 60);
     }}
     history.replaceState(null, "", "#" + d.id);
@@ -594,6 +727,34 @@ window.CHEIP_LANG = "{p.lang}";
     return out
 
 
+def devices_svg():
+    """the device list as a picture for the GitHub README: published with the site, so it is always current"""
+    W, x = 860, 28
+    mark = {"ready": ("Official", "#1f7a46", "#d4f0dc"), "testing": ("Testing", "#2b5ea7", "#e3ecff"), "progress": ("In progress", "#9a5a00", "#fbe9cf")}
+    rows, y = [], 70
+    for d in DEVICES:
+        label, fg, bg = mark.get(d["status"], mark["progress"])
+        name = html.escape(d["name"])
+        by = html.escape(" by " + d["maintainer"]) if d.get("maintainer") else ""
+        hw = d.get("hw") or {}
+        works = _hw_text(hw.get("works", []), "en")
+        miss = _hw_text(hw.get("missing", []), "en")
+        cut = lambda s, n: html.escape(s if len(s) <= n else s[:n - 1].rsplit(", ", 1)[0] + ", ...")
+        rows.append(f'<text x="{x}" y="{y}" font-size="19" font-weight="700" fill="#14201e">{name}<tspan font-weight="400" fill="#4d615c" font-size="15">{by}</tspan></text>'
+                    f'<rect x="{W - 150}" y="{y - 19}" width="122" height="26" rx="13" fill="{bg}"/><text x="{W - 89}" y="{y - 1}" font-size="14" font-weight="700" fill="{fg}" text-anchor="middle">{label}</text>')
+        y += 26
+        if works:
+            rows.append(f'<text x="{x}" y="{y}" font-size="14" fill="#1f7a46">Works: {cut(works, 100)}</text>'); y += 22
+        if miss:
+            rows.append(f'<text x="{x}" y="{y}" font-size="14" fill="#9a5a00">Not yet: {cut(miss, 98)}</text>'); y += 22
+        y += 26
+    H = y
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">'
+            f'<rect width="{W}" height="{H}" rx="18" fill="#f1f7f5"/>'
+            f'<text x="{x}" y="38" font-size="13" font-weight="700" fill="#4d615c">CHEIP OS DEVICES · UPDATED BY ITSELF</text>'
+            + "".join(rows) + "</svg>\n")
+
+
 def main():
     for lang in ("en", "it"):
         p = Page(lang)
@@ -601,6 +762,7 @@ def main():
         os.makedirs(d, exist_ok=True)
         open(os.path.join(d, "index.html"), "w").write(index(p))
         open(os.path.join(d, "install.html"), "w").write(install(p))
+    open(os.path.join(ROOT, "devices.svg"), "w").write(devices_svg())
     print("site built")
 
 
