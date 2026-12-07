@@ -12,11 +12,11 @@
     "touch",
     "charging",
     "battery",
-    "gpu"
+    "gpu",
+    "sensors"
   ],
   "missing": [
     "wifi",
-    "sensors",
     "bluetooth",
     "modem",
     "audio",
