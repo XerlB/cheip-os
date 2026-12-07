@@ -36,11 +36,14 @@ jobs:
           make ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/gpu/drm/panel modules 2>&1 | tail -20
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/input/touchscreen modules 2>&1 | tail -20
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/power/supply modules 2>&1 | tail -20
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/iio/adc modules 2>&1 | tail -20
           make ARCH=arm64 LLVM=1 -j"$(nproc)" qcom/sdm636-xiaomi-nitrogen.dtb 2>&1 | tail -20
           cat include/config/kernel.release
           modinfo drivers/gpu/drm/panel/panel-tianma-ili7807d.ko | grep -E "vermagic|name|parm"
           ls drivers/input/touchscreen/goodix*.ko
           mkdir -p ../out
+          mkdir -p ../out/power ../out/adc; cp drivers/power/supply/*.ko ../out/power/; cp drivers/iio/adc/qcom*.ko ../out/adc/ 2>/dev/null || true
           cp drivers/gpu/drm/panel/panel-tianma-ili7807d.ko drivers/input/touchscreen/goodix*.ko arch/arm64/boot/dts/qcom/sdm636-xiaomi-nitrogen.dtb ../out/
       - uses: actions/upload-artifact@v4
         with:
