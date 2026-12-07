@@ -8,10 +8,10 @@
   "works": [
     "usb",
     "storage",
-    "display"
+    "display",
+    "touch"
   ],
   "missing": [
-    "touch",
     "charging",
     "wifi",
     "gpu",
