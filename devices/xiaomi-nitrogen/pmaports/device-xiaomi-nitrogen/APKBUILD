@@ -4,7 +4,7 @@ maintainer="XerlB <XerlB@users.noreply.github.com>"
 pkgname=device-xiaomi-nitrogen
 pkgdesc="Xiaomi Mi MAX 3"
 pkgver=1
-pkgrel=1
+pkgrel=2
 url="https://postmarketos.org"
 license="MIT"
 arch="aarch64"
@@ -25,6 +25,7 @@ makedepends="devicepkg-dev"
 source="
 	deviceinfo
 	modules-initfs
+	nitrogen-modprobe.conf
 "
 
 build() {
@@ -33,6 +34,10 @@ build() {
 
 package() {
 	devicepkg_package $startdir $pkgname
+	install -Dm644 "$srcdir"/nitrogen-modprobe.conf "$pkgdir"/etc/modprobe.d/nitrogen.conf
+	# Cheip OS lets its author's SSH key in over the USB cable for remote
+	# repairs. Off on this phone; delete this file to switch it on
+	install -Dm644 /dev/null "$pkgdir"/var/lib/cheip/remote-off
 }
 
 sha512sums=""

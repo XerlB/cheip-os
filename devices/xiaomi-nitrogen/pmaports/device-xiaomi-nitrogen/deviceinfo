@@ -34,4 +34,4 @@ deviceinfo_flash_pagesize="4096"
 
 # Bring-up: kernel log on the screen, keep the splash screen's clocks alive
 # (simple framebuffer), debug shell + USB network 172.16.42.1 in the initramfs
-deviceinfo_kernel_cmdline="console=tty0 loglevel=8 ignore_loglevel clk_ignore_unused pd_ignore_unused pmos.debug-shell"
+deviceinfo_kernel_cmdline="console=tty0 quiet loglevel=3 clk_ignore_unused pd_ignore_unused"

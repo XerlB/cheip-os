@@ -5,9 +5,6 @@ name: Mi MAX 3 boot image
 # Nothing here contains vendor files. Output: artifact "nitrogen-boot".
 on:
   workflow_dispatch:
-  push:
-    branches: [port/xiaomi-nitrogen]
-    paths: ["devices/xiaomi-nitrogen/**", ".github/workflows/nitrogen-boot.yml"]
 
 jobs:
   dtb:
