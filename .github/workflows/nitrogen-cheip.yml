@@ -54,7 +54,7 @@ jobs:
       - name: Configure
         run: |
           yes "" | pmbootstrap init || true
-          pmbootstrap config systemd never
+          pmbootstrap config service_manager openrc
           pmbootstrap config user cheip
           pmbootstrap config hostname cheip-os
           WORK="$(pmbootstrap config work)"
