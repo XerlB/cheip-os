@@ -11,7 +11,9 @@ for c in clang clang++; do
 	cat > $o <<EOF
 #!/bin/sh
 for a do shift; case "\$a" in --target=*|-march=*|-mfpu=*) ;; *) set -- "\$@" "\$a" ;; esac; done
-exec $c --target=$T --sysroot=$SYSROOT -fuse-ld=lld "\$@"
+# libstdc++ 15 constexpr math functions with 128-bit long double: an error
+# only in this older host clang
+exec $c --target=$T --sysroot=$SYSROOT -fuse-ld=lld -Wno-invalid-constexpr "\$@"
 EOF
 	chmod +x $o
 done
