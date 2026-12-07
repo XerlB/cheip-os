@@ -20,6 +20,8 @@ done
 export CC_aarch64_unknown_linux_musl=/tmp/cc-a64
 export CXX_aarch64_unknown_linux_musl=/tmp/cxx-a64
 export AR_aarch64_unknown_linux_musl=llvm-ar
+# Skia's own build calls plain clang unless told otherwise: same wrapper
+export CLANGCC=/tmp/cc-a64 CLANGCXX=/tmp/cxx-a64
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=/tmp/cc-a64
 export RUSTFLAGS="-C target-feature=-crt-static"
 export CARGO_PROFILE_RELEASE_STRIP=false
@@ -27,7 +29,7 @@ export PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_SYSROOT_DIR=$SYSROOT
 export PKG_CONFIG_LIBDIR=$SYSROOT/usr/lib/pkgconfig:$SYSROOT/usr/share/pkgconfig
 # skia-bindings: the wrappers already carry target and sysroot
 export SDKTARGETSYSROOT=$SYSROOT
-export BINDGEN_EXTRA_CLANG_ARGS="--target=$T --sysroot=$SYSROOT"
+export BINDGEN_EXTRA_CLANG_ARGS="--target=$T --sysroot=$SYSROOT -Wno-invalid-constexpr"
 cd "$(dirname "$0")/../../../shell"
 cargo build --release --target aarch64-unknown-linux-musl --no-default-features --features device-skia --bin cheip-shell
 B=target/aarch64-unknown-linux-musl/release/cheip-shell
