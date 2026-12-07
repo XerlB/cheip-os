@@ -23,3 +23,8 @@
 - Measured: CPUs 0 and 5-7 about 45% faster than 1-4 (`cpu_capacity` says
   otherwise). shell.env keeps the shell on them; a udev rule keeps the GPU
   at 370 MHz or more. The user found this clearly better.
+
+## Text corruption (fixed)
+
+Both GPU renderers drew broken or flickering text; `FD_MESA_DEBUG=inorder` in
+shell.env fixes it (a freedreno a5xx batch reordering problem, to report to Mesa).
