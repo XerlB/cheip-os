@@ -236,11 +236,11 @@ class Recorder:
         except (OSError, subprocess.TimeoutExpired):
             self.sound = False
         args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                "-thread_queue_size", "16", "-use_wallclock_as_timestamps", "1", "-f", "rawvideo",
+                "-use_wallclock_as_timestamps", "1", "-f", "rawvideo",
                 "-pixel_format", "rgb24", "-video_size", f"{w}x{h}", "-framerate", "30", "-i", "pipe:0"]
         if self.sound:
-            args += ["-thread_queue_size", "1024", "-f", "alsa", "-sample_rate", "48000",
-                     "-channels", "1", "-i", "default"]
+            args += ["-f", "alsa", "-sample_rate", "48000",
+                     "-ch_layout", "mono", "-i", "default"]
         args += ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p",
                  "-fps_mode", "vfr", "-g", "36",
                  # in pieces while recording, so a cut-off file still plays
