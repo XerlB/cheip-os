@@ -9,12 +9,13 @@ sdm660-mainline kernel plus the patches in `kernel/`.
 |---|---|
 | Screen, touch, GPU | Wi-Fi |
 | Charging, battery level | Calls, SMS, mobile data |
-| USB, storage | Deep sleep, CPU frequency scaling |
+| USB, storage | Automatic sleep, CPU frequency scaling |
 | Speaker, main microphone | Earpiece, headphone jack (not tested) |
 | Rear and front cameras (photos) | Video recording, autofocus, depth camera |
 | Sensors (detected; no auto-rotate) | SD card (not tested) |
 | Flashlight, power and volume keys | |
 | Bluetooth (scan), vibration | |
+| Suspend-to-idle (one test: woke by alarm; screen, sound, camera, Bluetooth fine after) | |
 
 Updates over the air have not been tried: do not install them on this phone yet.
 
