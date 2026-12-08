@@ -41,6 +41,9 @@ source="
 	nitrogen-audio.initd
 	nitrogen-asound.conf
 	cheip-location
+	cheip-sleep
+	nitrogen-rtc
+	nitrogen-rtc.initd
 "
 
 build() {
@@ -60,7 +63,11 @@ package() {
 	install -Dm755 "$srcdir"/nitrogen-audio.initd "$pkgdir"/etc/init.d/nitrogen-audio
 	install -Dm644 "$srcdir"/nitrogen-asound.conf "$pkgdir"/etc/alsa/conf.d/90-nitrogen.conf
 	install -Dm755 "$srcdir"/cheip-location "$pkgdir"/usr/libexec/cheip/cheip-location
+	install -Dm755 "$srcdir"/cheip-sleep "$pkgdir"/usr/libexec/cheip/cheip-sleep
+	install -Dm755 "$srcdir"/nitrogen-rtc "$pkgdir"/usr/libexec/cheip/nitrogen-rtc
+	install -Dm755 "$srcdir"/nitrogen-rtc.initd "$pkgdir"/etc/init.d/nitrogen-rtc
 	mkdir -p "$pkgdir"/etc/runlevels/default
+	ln -s /etc/init.d/nitrogen-rtc "$pkgdir"/etc/runlevels/default/nitrogen-rtc
 	ln -s /etc/init.d/nitrogen-audio "$pkgdir"/etc/runlevels/default/nitrogen-audio
 	ln -s /etc/init.d/nitrogen-camera "$pkgdir"/etc/runlevels/default/nitrogen-camera
 	# Cheip OS lets its author's SSH key in over the USB cable for remote

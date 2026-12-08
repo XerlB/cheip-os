@@ -61,6 +61,8 @@ pub mod store;
 pub mod style;
 pub mod ctl_style;
 pub mod ctl_clock;
+#[cfg(feature = "native")]
+pub mod ctl_sleep;
 pub mod ctl_detox;
 pub mod linux_apps;
 pub mod games;

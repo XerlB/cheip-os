@@ -69,6 +69,19 @@ Back to Android: flash the MIUI fastboot ROM.
 Both GPU renderers drew broken or flickering text; `FD_MESA_DEBUG=inorder` in
 shell.env fixes it (a freedreno a5xx batch reordering problem, to report to Mesa).
 
+## Sleep and clock
+
+- Automatic sleep (suspend-to-idle), **not tested on the phone yet**: after
+  30 s with the screen off the shell asks `cheip-sleep` to suspend. The power
+  button, the cable and the next alarm, timer or calendar reminder wake it.
+  It stays awake on a cable, during calls, sound or the flashlight. The log is
+  `/var/log/cheip-sleep.log`; `touch /var/lib/cheip/no-sleep` switches it off.
+- The modem cannot wake the phone: before calls work here, that has to be
+  solved (`cheip-sleep` stays awake if ModemManager has a modem).
+- Patch 0030 keeps the watchdog from resetting a sleeping phone.
+- The clock chip cannot be set from Linux (it reads 1978). `nitrogen-rtc` saves
+  the difference to the real time and puts the date back at start.
+
 ## Camera
 
 - Rear S5K2L7 (CCI bus 0, 0x10, CSIPHY0), front S5K4H7 (CCI bus 1, 0x2d,

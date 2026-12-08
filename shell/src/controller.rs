@@ -2267,6 +2267,22 @@ fn time_minutes(t: &str) -> i64 {
     h.parse::<i64>().unwrap_or(0) * 60 + m.parse::<i64>().unwrap_or(0)
 }
 
+/// The next calendar reminder still to be shown (Unix seconds)
+pub fn next_reminder(events: &[crate::store::Event]) -> Option<i64> {
+    let now = Local::now().naive_local();
+    events
+        .iter()
+        .filter(|e| e.remind > 0 && !e.reminded)
+        .filter_map(|e| {
+            let day = NaiveDate::parse_from_str(&e.date, "%Y-%m-%d").ok()?;
+            let start = day.and_hms_opt(0, 0, 0)? + chrono::Duration::minutes(time_minutes(&e.time));
+            // started already: calendar_reminders drops it without ringing
+            (now < start + chrono::Duration::minutes(1)).then(|| start - chrono::Duration::minutes(e.remind as i64))
+        })
+        .filter_map(crate::ctl_clock::unix_secs)
+        .min()
+}
+
 /// Every minute: events whose reminder time came (and not started yet more
 /// than a minute ago) ring once, like Google Calendar
 fn calendar_reminders(ui: &AppWindow) {
@@ -4116,6 +4132,8 @@ pub fn start_timers(ui: &AppWindow, st: &Shared) -> Vec<slint::Timer> {
     let mut v = vec![clock, hw, plug, ota];
     v.extend(crate::ctl_comm::timers(ui, st));
     v.push(crate::ctl_files::timer(ui, st));
+    #[cfg(feature = "native")]
+    v.push(crate::ctl_sleep::timer(ui, st));
     v
 }
 
