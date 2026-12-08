@@ -644,7 +644,11 @@ fn build(ui: &AppWindow, st: &State, page: &str) -> (String, Vec<SRow>) {
         "location" => ("Location".into(), vec![
             // the same switch as the Location tile in quick settings
             sw("t:gps", "Use location", if hw().gps { "GPS of the modem" } else { "Works once the modem starts" }, t("gps")),
-            note("Weather finds places by name, without location"),
+            note(if std::path::Path::new(crate::ctl_weather::LOCATION_HELPER).exists() {
+                "Weather can use it: add a place, then Use my location"
+            } else {
+                "Weather finds places by name, without location"
+            }),
         ]),
         "system" => {
             let sysg = ui.global::<Sys>();

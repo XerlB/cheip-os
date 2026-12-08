@@ -666,9 +666,9 @@ pub fn has_accelerometer() -> bool {
     iio_has("in_accel")
 }
 
-/// A GNSS receiver the kernel exposes
+/// A GNSS receiver the kernel exposes, or the device's location helper
 pub fn has_gps() -> bool {
-    fs::read_dir("/dev").map(|d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with("gnss"))).unwrap_or(false)
+    std::path::Path::new(crate::ctl_weather::LOCATION_HELPER).exists() || fs::read_dir("/dev").map(|d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with("gnss"))).unwrap_or(false)
 }
 
 pub fn has_backlight() -> bool {

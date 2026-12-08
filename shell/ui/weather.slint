@@ -144,8 +144,16 @@ export component WeatherApp inherits Rectangle {
             accepted(t) => { Weather.search(t); }
             init => { self.focus-it(); }
         }
+        if Weather.results.length == 0 && Weather.can-locate: Rectangle {
+            y: 92px; height: 64px; width: parent.width;
+            background: lt.pressed ? Theme.on-surface.with-alpha(0.08) : transparent;
+            Icon { x: 24px; d: Icons.location-f; size: 22px; tint: Theme.primary; }
+            Text { x: 64px; y: 12px; width: parent.width - 84px; text: "Use my location"; color: Theme.on-surface; font-family: Theme.body; font-size: 16px; overflow: elide; }
+            Text { x: 64px; y: 36px; width: parent.width - 84px; text: Weather.locating == "" ? "GPS, best next to a window" : Weather.locating; color: Theme.on-surface-variant; font-family: Theme.body; font-size: 13px; overflow: elide; }
+            lt := TouchArea { clicked => { Weather.locate(); } }
+        }
         if Weather.results.length == 0 && Weather.places.length > 0: VerticalLayout {
-            y: 100px; width: parent.width;
+            y: Weather.can-locate ? 164px : 100px; width: parent.width;
             Text { x: 24px; height: 32px; text: "   Your places"; color: Theme.primary; font-family: Theme.body; font-size: 13px; font-weight: 600; }
             for p[i] in Weather.places: Rectangle {
                 height: 60px;

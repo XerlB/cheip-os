@@ -559,6 +559,10 @@ export global Weather {
     in property <[WxPlace]> places;
     in property <[WxPlace]> results;
     in-out property <bool> adding: false;
+    // "Use my location": only on a device with a location helper
+    in property <bool> can-locate: false;
+    in property <string> locating: "";
+    callback locate();
     callback refresh();
     callback search(string);
     callback add(int);

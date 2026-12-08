@@ -92,8 +92,21 @@ shell.env fixes it (a freedreno a5xx batch reordering problem, to report to Mesa
 
 The modem boots and offers its phone, SIM, data and GPS services (checked with
 `qmicli`). ModemManager shows no modem: Linux has no IPA (data path) setup for
-this chip. Calls were not tried (no SIM). The GPS engine starts; satellite
-reception was not checked outdoors.
+this chip. Calls were not tried (no SIM).
+
+The GPS engine starts, but satellite reception has not been checked at a window
+or outdoors yet. To check it (as root):
+
+    /usr/libexec/cheip/cheip-location test --xtra
+
+It lists the satellites heard, their signal and the position. `--unlock` removes
+a GPS lock in the modem, `--online` switches the modem's radio on for the test.
+
+In Cheip OS, with Location switched on, Weather offers "Use my location" when
+adding a place. The same helper then looks for up to 3 minutes. It may download
+Qualcomm's satellite prediction file and asks pool.ntp.org for the time. Weather
+keeps and sends the position rounded to about 1 km. Other apps get no location
+(no geoclue).
 
 ## Infrared
 

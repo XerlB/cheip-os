@@ -3,12 +3,22 @@
 //! Network work in a thread; the last forecast is kept on disk so the app
 //! opens with numbers even offline
 use std::cell::RefCell;
+use std::io::BufRead;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::controller::{self, Shared};
 use crate::{AppWindow, Icons, Weather, WxDay, WxHour, WxPlace};
+
+/// A device with a GPS ships this. It prints "M <message>" or
+/// "S <satellites heard> <used>" while it looks, then "P <lat> <lon> <metres>"
+/// or "E <message>", and exits
+pub const LOCATION_HELPER: &str = "/usr/libexec/cheip/cheip-location";
+const HERE: &str = "My location";
+static LOCATING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone)]
 struct Place {
@@ -212,6 +222,70 @@ fn refresh(ui: &AppWindow) {
     });
 }
 
+fn locating(text: String) {
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = controller::ui_handle() {
+            ui.global::<Weather>().set_locating(text.into());
+        }
+    });
+}
+
+/// A position from the helper becomes a place like any other. Two decimals
+/// (about 1 km) are plenty for a forecast, and all that is kept and sent
+fn found_here(lat: f64, lon: f64) {
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(ui) = controller::ui_handle() else { return };
+        let mut list = places();
+        list.retain(|x| x.name != HERE);
+        let round = |v: f64| (v * 100.0).round() / 100.0;
+        list.push(Place { name: HERE.into(), sub: "Found by GPS".into(), lat: round(lat), lon: round(lon) });
+        save_places(&list);
+        save("wx_cur", (list.len() - 1).to_string());
+        let w = ui.global::<Weather>();
+        w.set_locating("".into());
+        w.set_adding(false);
+        push_places(&ui);
+        refresh(&ui);
+    });
+}
+
+fn locate() {
+    // the Location switch of quick settings
+    if pref("t_gps").as_deref() != Some("1") {
+        if let Some(ui) = controller::ui_handle() {
+            ui.global::<Weather>().set_locating("Turn on Location in quick settings first".into());
+        }
+        return;
+    }
+    if LOCATING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    locating("Looking for satellites…".into());
+    std::thread::spawn(|| {
+        let mut last = "The GPS could not start".to_string();
+        let mut found = None;
+        if let Ok(mut child) = Command::new(LOCATION_HELPER).stdin(Stdio::null()).stdout(Stdio::piped()).spawn() {
+            if let Some(out) = child.stdout.take() {
+                for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                    let f: Vec<&str> = line.split_whitespace().collect();
+                    match f.as_slice() {
+                        ["P", lat, lon, ..] => found = lat.parse::<f64>().ok().zip(lon.parse::<f64>().ok()),
+                        ["S", heard, ..] => locating(format!("Looking… satellites heard: {heard}")),
+                        ["E", ..] => last = line[1..].trim().to_string(),
+                        _ => {}
+                    }
+                }
+            }
+            let _ = child.wait();
+        }
+        LOCATING.store(false, Ordering::SeqCst);
+        match found {
+            Some((lat, lon)) => found_here(lat, lon),
+            None => locating(last),
+        }
+    });
+}
+
 /// Units changed: the last forecast again, converted
 pub fn reapply(ui: &AppWindow) {
     if let Some(Ok(v)) = cache_file().and_then(|f| std::fs::read_to_string(f).ok()).map(|t| serde_json::from_str::<Value>(&t)) {
@@ -226,6 +300,8 @@ pub fn wire(ui: &AppWindow, _st: &Shared) {
     }
     push_places(ui);
     let w = ui.global::<Weather>();
+    w.set_can_locate(std::path::Path::new(LOCATION_HELPER).exists());
+    w.on_locate(locate);
     w.on_opened(|| {
         if let Some(ui) = controller::ui_handle() {
             opened(&ui);
