@@ -23,7 +23,7 @@ def say(line):
 
 try:
     import numpy as np
-    from PIL import Image
+    from PIL import Image, ImageFilter
 except ImportError as e:
     say(f"E missing {e.name}")
     sys.exit(1)
@@ -117,6 +117,60 @@ def finish(rgb, turn=True):
                   0, LUT_SIZE - 1).astype(np.uint16)
     return np.rot90(gamma[rgb], cam["rot"]) if turn else gamma[rgb]
 
+# The pixel work in compiled code (nitrogen_isp.c): a sharper, faster live
+# view and better photos. Without the library the numpy code below still works
+HERE = os.path.dirname(os.path.abspath(__file__))
+try:
+    ISP = ctypes.CDLL(os.path.join(HERE, "libnitrogenisp.so"))
+except OSError:
+    ISP = None
+BLACK10 = 64
+BURST = 6                             # frames averaged into one photo
+# sensor colours are dull: pull them apart (every row adds up to 1)
+CCM = np.array([[1.55, -0.40, -0.15], [-0.25, 1.45, -0.20], [0.02, -0.55, 1.53]])
+x = np.arange(4096) / 4095.0
+x = np.where(x <= 0.0031308, 12.92 * x, 1.055 * np.maximum(x, 1e-9) ** (1 / 2.4) - 0.055)
+TONE = np.clip(255 * (x + 0.15 * (x * x * (3 - 2 * x) - x)) + 0.5, 0, 255).astype(np.uint8)
+del x
+
+def pointer(a):
+    return a.ctypes.data_as(ctypes.c_void_p)
+
+def matrix():
+    """White balance, digital gain and colour matrix, in 1/1024, to 0..4095."""
+    return np.ascontiguousarray(CCM * (wb * boost) * 4095 / (1023 - BLACK10) * 1024).astype(np.int32)
+
+def shift(a, b):
+    """How far frame b lies from frame a (even number of pixels), from the
+    brightness profiles along one axis."""
+    def best(p, q):
+        p, q = np.diff(p), np.diff(q)
+        n = len(p)
+        return 2 * min(range(-24, 25), key=lambda k: np.abs(p[24:n - 24] - q[24 + k:n - 24 + k]).mean())
+    ga, gb = a[0::2, 0::2].astype(np.float32), b[0::2, 0::2].astype(np.float32)
+    return best(ga.mean(0), gb.mean(0)), best(ga.mean(1), gb.mean(1))
+
+def develop(burst, stride):
+    """One picture out of a few frames: averaged (less grain), demosaiced,
+    then the colour noise smoothed and the detail sharpened."""
+    frames = []
+    for data in burst:
+        a = np.empty((H, W), np.uint16)
+        ISP.isp_unpack(data, stride, W, H, pointer(a))
+        frames.append(a)
+    ref = frames[0]
+    total = ref.copy()
+    for a in frames[1:]:
+        dx, dy = shift(ref, a)
+        ISP.isp_add(pointer(ref), pointer(a), W, H, dx, dy, pointer(total))
+    rgb = np.empty((W, H, 3), np.uint8)
+    m = matrix()
+    ISP.isp_photo(pointer(total), len(frames), W, H, pointer(m), pointer(TONE), BLACK10, cam["rot"], pointer(rgb))
+    y, cb, cr = Image.fromarray(rgb).convert("YCbCr").split()
+    cb, cr = (c.filter(ImageFilter.GaussianBlur(2)) for c in (cb, cr))
+    y = y.filter(ImageFilter.UnsharpMask(radius=1.4, percent=80, threshold=3))
+    return Image.merge("YCbCr", (y, cb, cr)).convert("RGB")
+
 def preview(data, stride):
     """A quarter-size picture, straight from the packed frame (columns 0 and 1
     of every group of four pixels are bytes 0 and 1 of its five). Colour is a
@@ -128,6 +182,13 @@ def preview(data, stride):
     means = np.array([c[::4, ::4].mean() for c in (r, g, b)])
     means = np.maximum(means - BLACK, 0.5)
     wb = wb * 0.8 + np.clip(means[1] / means, 0.6, 3.0) * 0.2
+    high = float(np.percentile(g[::4, ::4], 98))
+    if ISP:
+        small = np.empty((W // 2, H // 2, 3), np.uint8)
+        m = matrix()
+        ISP.isp_preview(data, stride, W, H, pointer(m), pointer(TONE), BLACK10, cam["rot"],
+                        int(cam["mirror"]), pointer(small))
+        return small, float(means[1]), high
     lut = finish(np.repeat(np.arange(256, dtype=np.float32)[:, None], 3, 1)[:, None, :], turn=False)[:, 0, :]
     small = np.empty(r.shape + (3,), np.uint8)
     for i, c in enumerate((r, g, b)):
@@ -135,7 +196,7 @@ def preview(data, stride):
     small = np.rot90(small, cam["rot"])
     if cam["mirror"]:
         small = small[:, ::-1]
-    return np.ascontiguousarray(small), float(means[1]), float(np.percentile(g[::4, ::4], 98))
+    return np.ascontiguousarray(small), float(means[1]), high
 
 def full(raw):
     """Bilinear demosaic at full size (GRBG)."""
@@ -302,6 +363,7 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     stdin = sys.stdin.fileno()
     shot, shown, settle, pending = False, 0, 0, b""
+    burst = []                        # frames of the photo being taken
     led, flash, rec, record = Led(), False, None, False
     flashing, saved = None, None      # a flash photo under way, and what to restore
     caps = []
@@ -379,7 +441,7 @@ def main():
             boost = boost * 0.7 + 0.3 * (float(np.clip(40.0 / max(level - 0.0, 1.0), 1.0, 4.0)) if maxed else 1.0)
             # exposure: aim for a mid grey, without burning the highlights
             settle += 1
-            if settle >= 3 and not focusing:
+            if settle >= 3 and not focusing and not burst:
                 settle = 0
                 factor = np.clip(60.0 / max(level, 1.0), 0.5, 2.0)
                 if high > 245:
@@ -398,12 +460,21 @@ def main():
                 elif time.monotonic() - flashing < FLASH_SETTLE:
                     continue
             if shot and not focusing:
+                if ISP and flashing is None:    # the flash lasts one frame only
+                    burst.append(data)
+                    if len(burst) < BURST:
+                        continue
                 shot = False
                 led.off()                   # the picture is already in `data`
                 folder = os.path.expanduser("~/Pictures")
                 os.makedirs(folder, exist_ok=True)
                 path = os.path.join(folder, time.strftime("IMG_%Y%m%d_%H%M%S.jpg"))
-                Image.fromarray(np.ascontiguousarray(full(unpack(data, stride)))).save(path, quality=92)
+                if ISP:
+                    picture = develop(burst or [data], stride)
+                    burst = []
+                else:
+                    picture = Image.fromarray(np.ascontiguousarray(full(unpack(data, stride))))
+                picture.save(path, quality=92)
                 say(f"S {path}")
                 if flashing is not None:    # back to the light without flash
                     flashing = None

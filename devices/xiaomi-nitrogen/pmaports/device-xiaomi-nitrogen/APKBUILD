@@ -4,7 +4,7 @@ maintainer="XerlB <XerlB@users.noreply.github.com>"
 pkgname=device-xiaomi-nitrogen
 pkgdesc="Xiaomi Mi MAX 3"
 pkgver=1
-pkgrel=12
+pkgrel=13
 url="https://postmarketos.org"
 license="MIT"
 arch="aarch64"
@@ -28,6 +28,7 @@ depends="
 	v4l-utils
 "
 makedepends="devicepkg-dev"
+builddir="$srcdir"
 source="
 	deviceinfo
 	modules-initfs
@@ -40,6 +41,7 @@ source="
 	nitrogen_focus.py
 	nitrogen-camera-setup
 	nitrogen-camera.initd
+	nitrogen_isp.c
 	nitrogen-audio-setup
 	nitrogen-audio.initd
 	nitrogen-asound.conf
@@ -55,6 +57,9 @@ source="
 
 build() {
 	devicepkg_build $startdir $pkgname
+	# the camera's pixel work (needs no libc)
+	${CC:-gcc} -O3 -shared -fPIC -fno-builtin -nostdlib \
+		-o "$builddir"/libnitrogenisp.so "$srcdir"/nitrogen_isp.c
 }
 
 package() {
@@ -64,6 +69,7 @@ package() {
 	install -Dm644 "$srcdir"/60-nitrogen-gpu.rules "$pkgdir"/usr/lib/udev/rules.d/60-nitrogen-gpu.rules
 	install -Dm644 "$srcdir"/61-nitrogen-flash.rules "$pkgdir"/usr/lib/udev/rules.d/61-nitrogen-flash.rules
 	install -Dm755 "$srcdir"/cheip-camera "$pkgdir"/usr/libexec/cheip/cheip-camera
+	install -Dm755 "$builddir"/libnitrogenisp.so "$pkgdir"/usr/libexec/cheip/libnitrogenisp.so
 	install -Dm755 "$srcdir"/cheip-ir "$pkgdir"/usr/libexec/cheip/cheip-ir
 	install -Dm755 "$srcdir"/nitrogen_focus.py "$pkgdir"/usr/libexec/cheip/nitrogen_focus.py
 	install -Dm755 "$srcdir"/nitrogen-camera-setup "$pkgdir"/usr/libexec/cheip/nitrogen-camera-setup
