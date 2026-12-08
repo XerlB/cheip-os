@@ -27,8 +27,8 @@ except ImportError as e:
 
 # rot: quarter turns counter-clockwise to stand the picture up
 CAMS = {
-    "rear":  dict(phy=0, w=2016, h=1512, rot=1, mirror=False, max_exp=3100),
-    "front": dict(phy=2, w=1632, h=1224, rot=3, mirror=True, max_exp=2500),
+    "rear":  dict(phy=0, w=2016, h=1512, rot=3, mirror=False, max_exp=3100),
+    "front": dict(phy=2, w=1632, h=1224, rot=1, mirror=True, max_exp=2500),
 }
 side = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in CAMS else "rear"
 cam = CAMS[side]
