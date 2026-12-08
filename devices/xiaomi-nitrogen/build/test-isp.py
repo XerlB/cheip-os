@@ -34,11 +34,11 @@ img = bayer(600, 400, 200)
 want = [expect(600), expect(400), expect(200)]
 for rot in (1, 3):
     out = np.empty((W // 2, H // 2, 3), np.uint8)
-    isp.isp_preview(pack(img), STRIDE, W, H, P(ident), P(gamma), 64, rot, 0, P(out))
+    isp.isp_preview(pack(img), STRIDE, W, H, P(ident), P(gamma), 64, rot, 0, P(out), 0, H // 2)
     assert (np.abs(out.astype(int) - want) <= 1).all(), ("preview colour", out[0, 0], want)
     total = img * 3
     full = np.empty((W, H, 3), np.uint8)
-    isp.isp_photo(P(total), 3, W, H, P(ident), P(gamma), 64, rot, P(full))
+    isp.isp_photo(P(total), 3, W, H, P(ident), P(gamma), 64, rot, P(full), 0, H)
     assert (np.abs(full.astype(int) - want) <= 1).all(), ("photo colour", full[0, 0], full[5, 5], want)
 
 # turning and mirroring, as numpy does it
@@ -47,13 +47,15 @@ img[4:12, 6:20] = 1023
 for rot in (1, 3):
     for mirror in (0, 1):
         out = np.empty((W // 2, H // 2, 3), np.uint8)
-        isp.isp_preview(pack(img), STRIDE, W, H, P(ident), P(gamma), 64, rot, mirror, P(out))
+        isp.isp_preview(pack(img), STRIDE, W, H, P(ident), P(gamma), 64, rot, mirror, P(out), 0, 5)
+        isp.isp_preview(pack(img), STRIDE, W, H, P(ident), P(gamma), 64, rot, mirror, P(out), 5, H // 2)
         ref = np.rot90((img[0::2, 1::2] > 500), rot)
         if mirror:
             ref = ref[:, ::-1]
         assert ((out[:, :, 0] > 128) == ref).all(), ("preview turn", rot, mirror)
     full = np.empty((W, H, 3), np.uint8)
-    isp.isp_photo(P(img), 1, W, H, P(ident), P(gamma), 64, rot, P(full))
+    isp.isp_photo(P(img), 1, W, H, P(ident), P(gamma), 64, rot, P(full), 0, 7)
+    isp.isp_photo(P(img), 1, W, H, P(ident), P(gamma), 64, rot, P(full), 7, H)
     ref = np.rot90(img > 500, rot)
     assert ((full[:, :, 1] > 128) == ref).mean() > 0.99, ("photo turn", rot)
 

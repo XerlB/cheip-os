@@ -26,36 +26,43 @@ static inline void colour(const int32_t *m, const uint8_t *gamma, int r, int g,
 			  int b, int shift, uint8_t *out)
 {
 	for (int i = 0; i < 3; i++, m += 3) {
-		int32_t v = (int32_t)(((int64_t)m[0] * r + (int64_t)m[1] * g +
-				       (int64_t)m[2] * b) >> shift);
+		// fits in 32 bits: |m| adds up to 120000 at most, values to 8000
+		int32_t v = (m[0] * r + m[1] * g + m[2] * b) >> shift;
 
 		out[i] = gamma[v < 0 ? 0 : v > LUT_MAX ? LUT_MAX : v];
 	}
 }
 
-// Live view: one RGB pixel for every 2x2 Bayer cell (half size each way)
+// Live view: one RGB pixel for every 2x2 Bayer cell (half size each way).
+// Rows y0 to y1 of the half size picture, so that several cores can share it
 void isp_preview(const uint8_t *src, int stride, int w, int h, const int32_t *m,
 		 const uint8_t *gamma, int black, int rot, int mirror,
-		 uint8_t *out)
+		 uint8_t *out, int y0, int y1)
 {
 	int ow = w / 2, oh = h / 2;
 
-	for (int y = 0; y < oh; y++) {
-		const uint8_t *a = src + (int32_t)(2 * y) * stride;
-		const uint8_t *c = a + stride;
+	// in upright strips: turned, a strip fills a few short runs of memory
+	// instead of touching a new place for every pixel
+	for (int x0 = 0; x0 < ow; x0 += 32) {
+		int x1 = x0 + 32 < ow ? x0 + 32 : ow;
 
-		// five bytes hold four pixels, that is two cells
-		for (int x = 0; x < ow; x += 2, a += 5, c += 5) {
-			for (int k = 0; k < 2; k++) {
-				int p = 2 * k;
-				int g1 = (a[p] << 2) | ((a[4] >> (2 * p)) & 3);
-				int r = (a[p + 1] << 2) | ((a[4] >> (2 * p + 2)) & 3);
-				int bl = (c[p] << 2) | ((c[4] >> (2 * p)) & 3);
-				int g2 = (c[p + 1] << 2) | ((c[4] >> (2 * p + 2)) & 3);
+		for (int y = y0; y < y1; y++) {
+			const uint8_t *a = src + (int32_t)(2 * y) * stride + x0 / 2 * 5;
+			const uint8_t *c = a + stride;
 
-				colour(m, gamma, r - black, ((g1 + g2) >> 1) - black,
-				       bl - black, 10,
-				       out + place(y, x + k, oh, ow, rot, mirror));
+			// five bytes hold four pixels, that is two cells
+			for (int x = x0; x < x1; x += 2, a += 5, c += 5) {
+				for (int k = 0; k < 2; k++) {
+					int p = 2 * k;
+					int g1 = (a[p] << 2) | ((a[4] >> (2 * p)) & 3);
+					int r = (a[p + 1] << 2) | ((a[4] >> (2 * p + 2)) & 3);
+					int bl = (c[p] << 2) | ((c[4] >> (2 * p)) & 3);
+					int g2 = (c[p + 1] << 2) | ((c[4] >> (2 * p + 2)) & 3);
+
+					colour(m, gamma, r - black, ((g1 + g2) >> 1) - black,
+					       bl - black, 10,
+					       out + place(y, x + k, oh, ow, rot, mirror));
+				}
 			}
 		}
 	}
@@ -106,13 +113,15 @@ static inline int edge(int i, int n)
 
 // The photo, full size: sum holds n added frames. Demosaic after Malvar, He
 // and Cutler (linear, sharper than bilinear), then colour, gamma and turning.
+// Rows y0 to y1.
 void isp_photo(const uint16_t *sum, int n, int w, int h, const int32_t *m,
-	       const uint8_t *gamma, int black, int rot, uint8_t *out)
+	       const uint8_t *gamma, int black, int rot, uint8_t *out, int y0,
+	       int y1)
 {
 	// values in quarters of a raw step, so that averaging is not lost
 	int32_t scale = (4 << 16) / n;
 
-	for (int y = 0; y < h; y++) {
+	for (int y = y0; y < y1; y++) {
 		const uint16_t *row[5];
 
 		for (int k = 0; k < 5; k++)

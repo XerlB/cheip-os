@@ -36,6 +36,8 @@ CAMS = {
 side = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in CAMS else "rear"
 cam = CAMS[side]
 W, H = cam["w"], cam["h"]
+from concurrent.futures import ThreadPoolExecutor
+
 BLACK = 16.0
 MIN_GAIN, MAX_GAIN = 32, 512          # 32 = 1x
 LED = "/sys/class/leds/white:flash"
@@ -124,6 +126,15 @@ try:
     ISP = ctypes.CDLL(os.path.join(HERE, "libnitrogenisp.so"))
 except OSError:
     ISP = None
+CORES = len(os.sched_getaffinity(0))
+POOL = ThreadPoolExecutor(CORES)
+
+def share(rows, work):
+    """work(first row, row after the last) in one piece per core: the library
+    runs without Python's lock."""
+    cut = [rows * i // CORES for i in range(CORES + 1)]
+    list(POOL.map(work, cut[:-1], cut[1:]))
+
 BLACK10 = 64
 BURST = 6                             # frames averaged into one photo
 # sensor colours are dull: pull them apart (every row adds up to 1)
@@ -165,11 +176,17 @@ def develop(burst, stride):
         ISP.isp_add(pointer(ref), pointer(a), W, H, dx, dy, pointer(total))
     rgb = np.empty((W, H, 3), np.uint8)
     m = matrix()
-    ISP.isp_photo(pointer(total), len(frames), W, H, pointer(m), pointer(TONE), BLACK10, cam["rot"], pointer(rgb))
+    share(H, lambda a, b: ISP.isp_photo(pointer(total), len(frames), W, H, pointer(m), pointer(TONE), BLACK10,
+                                        cam["rot"], pointer(rgb), a, b))
     y, cb, cr = Image.fromarray(rgb).convert("YCbCr").split()
     cb, cr = (c.filter(ImageFilter.GaussianBlur(2)) for c in (cb, cr))
     y = y.filter(ImageFilter.UnsharpMask(radius=1.4, percent=80, threshold=3))
     return Image.merge("YCbCr", (y, cb, cr)).convert("RGB")
+
+def filmed(img):
+    """What goes into a video: every second pixel of the sharp live view, or
+    the processor cannot encode it fast enough."""
+    return img[::2, ::2] if ISP else img
 
 def preview(data, stride):
     """A quarter-size picture, straight from the packed frame (columns 0 and 1
@@ -186,8 +203,8 @@ def preview(data, stride):
     if ISP:
         small = np.empty((W // 2, H // 2, 3), np.uint8)
         m = matrix()
-        ISP.isp_preview(data, stride, W, H, pointer(m), pointer(TONE), BLACK10, cam["rot"],
-                        int(cam["mirror"]), pointer(small))
+        share(H // 2, lambda a, b: ISP.isp_preview(data, stride, W, H, pointer(m), pointer(TONE), BLACK10,
+                                                   cam["rot"], int(cam["mirror"]), pointer(small), a, b))
         return small, float(means[1]), high
     lut = finish(np.repeat(np.arange(256, dtype=np.float32)[:, None], 3, 1)[:, None, :], turn=False)[:, 0, :]
     small = np.empty(r.shape + (3,), np.uint8)
@@ -406,7 +423,7 @@ def main():
                         record = line == b"rec on" and "video" in caps
             if record and rec is None and flashing is None and shown > 2:
                 try:
-                    rec = Recorder(img.shape[1], img.shape[0])
+                    rec = Recorder(*filmed(img).shape[1::-1])
                     if flash:
                         led.on(strobe=False)
                     say("R 0")
@@ -431,7 +448,8 @@ def main():
             out.flush()
             if rec:
                 # the front preview is a mirror, the video is not
-                if not rec.add(np.ascontiguousarray(img[:, ::-1]) if cam["mirror"] else img):
+                film = filmed(img)
+                if not rec.add(np.ascontiguousarray(film[:, ::-1] if cam["mirror"] else film)):
                     record = False
                     end_recording()
                 elif int(time.monotonic() - rec.start) != rec.told:
