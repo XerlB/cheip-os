@@ -68,4 +68,5 @@ if not os.path.exists(FIRST_BOOT):       # volumes are the user's afterwards
     amixer("ADC1 Volume", "6")
     os.makedirs(os.path.dirname(FIRST_BOOT), exist_ok=True)
     open(FIRST_BOOT, "w").close()
+open("/run/nitrogen-audio-ready", "w").close()   # nitrogen-jack waits for this
 sys.exit(0 if ok else 1)

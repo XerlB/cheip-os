@@ -44,6 +44,8 @@ source="
 	nitrogen_isp.c
 	nitrogen-audio-setup
 	nitrogen-audio.initd
+	nitrogen-jack
+	nitrogen-jack.initd
 	nitrogen-asound.conf
 	cheip-location
 	cheip-sleep
@@ -76,6 +78,8 @@ package() {
 	install -Dm755 "$srcdir"/nitrogen-camera.initd "$pkgdir"/etc/init.d/nitrogen-camera
 	install -Dm755 "$srcdir"/nitrogen-audio-setup "$pkgdir"/usr/libexec/cheip/nitrogen-audio-setup
 	install -Dm755 "$srcdir"/nitrogen-audio.initd "$pkgdir"/etc/init.d/nitrogen-audio
+	install -Dm755 "$srcdir"/nitrogen-jack "$pkgdir"/usr/libexec/cheip/nitrogen-jack
+	install -Dm755 "$srcdir"/nitrogen-jack.initd "$pkgdir"/etc/init.d/nitrogen-jack
 	install -Dm644 "$srcdir"/nitrogen-asound.conf "$pkgdir"/etc/alsa/conf.d/90-nitrogen.conf
 	install -Dm755 "$srcdir"/cheip-location "$pkgdir"/usr/libexec/cheip/cheip-location
 	install -Dm755 "$srcdir"/cheip-sleep "$pkgdir"/usr/libexec/cheip/cheip-sleep
@@ -94,6 +98,7 @@ package() {
 	ln -s /etc/init.d/msm-modem-uim-selection "$pkgdir"/etc/runlevels/default/msm-modem-uim-selection
 	ln -s /etc/init.d/nitrogen-audio "$pkgdir"/etc/runlevels/default/nitrogen-audio
 	ln -s /etc/init.d/nitrogen-camera "$pkgdir"/etc/runlevels/default/nitrogen-camera
+	ln -s /etc/init.d/nitrogen-jack "$pkgdir"/etc/runlevels/default/nitrogen-jack
 	# Cheip OS lets its author's SSH key in over the USB cable for remote
 	# repairs. Off on this phone; delete this file to switch it on
 	install -Dm644 /dev/null "$pkgdir"/var/lib/cheip/remote-off

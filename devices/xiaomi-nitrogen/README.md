@@ -82,6 +82,12 @@ shell.env fixes it (a freedreno a5xx batch reordering problem, to report to Mesa
 - The clock chip cannot be set from Linux (it reads 1978). `nitrogen-rtc` saves
   the difference to the real time and puts the date back at start.
 
+## Headphone jack
+
+`nitrogen-jack` moves the sound to the headphones when they are plugged in (not
+tried with headphones yet). Alarms then play only in the headphones; a song that
+is playing may need restarting after plugging.
+
 ## Camera
 
 - Rear S5K2L7 (CCI bus 0, 0x10, CSIPHY0), front S5K4H7 (CCI bus 1, 0x2d,
