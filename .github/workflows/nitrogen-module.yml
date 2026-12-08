@@ -18,12 +18,18 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q clang lld llvm bc bison flex libssl-dev libelf-dev dwarves
+      - uses: actions/cache@v4
+        with:
+          path: kernel.tar.gz
+          key: kernel-sdm660-v7.2.15
+          restore-keys: kernel-sdm660-
       - name: Kernel source, patches, config
         run: |
           git clone -q --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmaports.git pmaports
           PK=pmaports/device/testing/linux-postmarketos-qcom-sdm660
           TAG="$(sed -n 's/^pkgver=//p' $PK/APKBUILD | head -1)-sdm660"
-          mkdir ksrc && curl -fsSL "https://github.com/sdm660-mainline/linux/archive/refs/tags/v$TAG.tar.gz" | tar -xz -C ksrc --strip-components=1
+          [ -s kernel.tar.gz ] && gzip -t kernel.tar.gz || curl -fsSL --retry 8 --retry-delay 60 --retry-all-errors -o kernel.tar.gz "https://github.com/sdm660-mainline/linux/archive/refs/tags/v$TAG.tar.gz"
+          mkdir ksrc && tar -xzf kernel.tar.gz -C ksrc --strip-components=1
           cd ksrc
           for p in ../devices/xiaomi-nitrogen/kernel/*.patch; do patch -p1 < "$p"; done
           cp ../$PK/config-postmarketos-qcom-sdm660.aarch64 .config
