@@ -8,10 +8,12 @@ sdm660-mainline kernel plus the patches in `kernel/`.
 | Works | Not yet |
 |---|---|
 | Screen, touch, GPU | Wi-Fi |
-| Charging, battery level | Audio |
-| USB, storage | Calls, SMS, mobile data |
-| Sensors (detected; no auto-rotate) | Camera |
-| Flashlight, power and volume keys | Deep sleep, CPU frequency scaling |
+| Charging, battery level | Calls, SMS, mobile data |
+| USB, storage | Deep sleep, CPU frequency scaling |
+| Speaker, main microphone | Earpiece, headphone jack (not tested) |
+| Rear and front cameras (photos) | Video recording, autofocus, depth camera |
+| Sensors (detected; no auto-rotate) | SD card (not tested) |
+| Flashlight, power and volume keys | |
 | Bluetooth (scan), vibration | |
 
 Updates over the air have not been tried: do not install them on this phone yet.
@@ -50,6 +52,7 @@ Back to Android: flash the MIUI fastboot ROM.
   a `firmware-5.bin` built like the Redmi Note 6 Pro's. So the calibration
   file and the feature flags are not the cause.
 - Restarting only the modem leaves ath10k unusable: test with a full restart.
+- Putting the modem in "online" mode first does not help.
 
 ## Speed
 
@@ -65,9 +68,32 @@ Back to Android: flash the MIUI fastboot ROM.
 Both GPU renderers drew broken or flickering text; `FD_MESA_DEBUG=inorder` in
 shell.env fixes it (a freedreno a5xx batch reordering problem, to report to Mesa).
 
-## Camera (work in progress)
+## Camera
 
-Rear S5K2L7 (CCI bus 0, 0x10), front S5K4H7 (CCI bus 1, 0x2d), depth sensor not
-answering. Both answer with their chip IDs; no picture yet. The sensor driver is
-in `modules/camera/` and is not part of the image; its settings files come from
-MediaTek's GPL sensor drivers.
+- Rear S5K2L7 (CCI bus 0, 0x10, CSIPHY0), front S5K4H7 (CCI bus 1, 0x2d,
+  CSIPHY2). The depth sensor does not answer.
+- Sensor driver: patch 0019. The receiver gives raw pictures only, so
+  `cheip-camera` does colour, white balance and exposure in software: the
+  preview is a few frames a second and there is no autofocus.
+- Settings: the front ones come from MediaTek's GPL driver; the rear ones are
+  read on the phone from its own vendor partition (`nitrogen-camera-setup`).
+
+## Sound
+
+- The speaker amplifier is a TAS2559 on the secondary MI2S, driven by the
+  TAS2557 driver. `nitrogen-audio-setup` takes its DSP file from the phone's
+  vendor partition and marks it as mono (the "aac" speaker variant; the
+  "goer" one is not selected automatically). The second amplifier (TAS2560)
+  is not driven.
+- Playback uses PCM 0 and recording PCM 1: the audio DSP refuses both on one.
+
+## Modem and GPS
+
+The modem boots and offers its phone, SIM, data and GPS services (checked with
+`qmicli`). ModemManager shows no modem: Linux has no IPA (data path) setup for
+this chip. Calls were not tried (no SIM). The GPS engine starts; satellite
+reception was not checked outdoors.
+
+## Infrared
+
+The IR blaster is enabled (`/dev/lirc0`); not checked with a TV yet.

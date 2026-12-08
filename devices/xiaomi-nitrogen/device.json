@@ -20,13 +20,13 @@
     "power-key",
     "volume-keys",
     "bluetooth",
-    "vibration"
+    "vibration",
+    "audio",
+    "camera"
   ],
   "missing": [
     "wifi",
     "modem",
-    "audio",
-    "camera",
     "suspend",
     "cpufreq",
     "rotation"
