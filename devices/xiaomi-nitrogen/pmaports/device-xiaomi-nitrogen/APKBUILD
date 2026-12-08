@@ -4,7 +4,7 @@ maintainer="XerlB <XerlB@users.noreply.github.com>"
 pkgname=device-xiaomi-nitrogen
 pkgdesc="Xiaomi Mi MAX 3"
 pkgver=1
-pkgrel=6
+pkgrel=7
 url="https://postmarketos.org"
 license="MIT"
 arch="aarch64"
@@ -20,6 +20,10 @@ depends="
 	msm-firmware-loader
 	soc-qcom-sdm660
 	soc-qcom-sdm660-rproc
+	py3-numpy
+	py3-pillow
+	python3
+	v4l-utils
 "
 makedepends="devicepkg-dev"
 source="
@@ -28,6 +32,9 @@ source="
 	nitrogen-modprobe.conf
 	shell.env
 	60-nitrogen-gpu.rules
+	cheip-camera
+	nitrogen-camera-setup
+	nitrogen-camera.initd
 "
 
 build() {
@@ -39,6 +46,11 @@ package() {
 	install -Dm644 "$srcdir"/nitrogen-modprobe.conf "$pkgdir"/etc/modprobe.d/nitrogen.conf
 	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
 	install -Dm644 "$srcdir"/60-nitrogen-gpu.rules "$pkgdir"/usr/lib/udev/rules.d/60-nitrogen-gpu.rules
+	install -Dm755 "$srcdir"/cheip-camera "$pkgdir"/usr/libexec/cheip/cheip-camera
+	install -Dm755 "$srcdir"/nitrogen-camera-setup "$pkgdir"/usr/libexec/cheip/nitrogen-camera-setup
+	install -Dm755 "$srcdir"/nitrogen-camera.initd "$pkgdir"/etc/init.d/nitrogen-camera
+	mkdir -p "$pkgdir"/etc/runlevels/default
+	ln -s /etc/init.d/nitrogen-camera "$pkgdir"/etc/runlevels/default/nitrogen-camera
 	# Cheip OS lets its author's SSH key in over the USB cable for remote
 	# repairs. Off on this phone; delete this file to switch it on
 	install -Dm644 /dev/null "$pkgdir"/var/lib/cheip/remote-off

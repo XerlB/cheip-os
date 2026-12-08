@@ -418,6 +418,13 @@ export global Notes {
 export global Cam {
     in property <bool> available: false;
     in property <string> message: "Camera sensor not supported on this model yet";
+    // live camera, filled by ctl_camera.rs on devices that ship a camera helper
+    in property <image> frame;
+    in property <bool> has-frame: false;
+    in property <string> status: "";
+    in-out property <bool> front: false;
+    callback shoot();
+    callback flip();
 }
 
 export global Phone {

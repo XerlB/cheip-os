@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Camera helper of the Mi MAX 3 for the Cheip OS camera screen.
+
+    cheip-camera rear|front
+
+Preview frames go to stdout ("F <w> <h>\\n" + RGB), a "shot" line on stdin
+saves a JPEG in ~/Pictures ("S <path>\\n"), end of input stops the sensor.
+The receiver only delivers raw Bayer data, so colour, white balance and
+exposure are done here in software.
+"""
+import os, select, signal, subprocess, sys, threading, time
+
+os.environ["PATH"] = os.environ.get("PATH", "") + ":/usr/sbin:/sbin"
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+out = sys.stdout.buffer
+
+def say(line):
+    out.write(line.encode() + b"\n")
+    out.flush()
+
+try:
+    import numpy as np
+    from PIL import Image
+except ImportError as e:
+    say(f"E missing {e.name}")
+    sys.exit(1)
+
+# rot: quarter turns counter-clockwise to stand the picture up
+CAMS = {
+    "rear":  dict(phy=0, w=2016, h=1512, rot=1, mirror=False, max_exp=3100),
+    "front": dict(phy=2, w=1632, h=1224, rot=3, mirror=True, max_exp=2500),
+}
+side = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in CAMS else "rear"
+cam = CAMS[side]
+W, H = cam["w"], cam["h"]
+BLACK = 16.0
+MIN_GAIN, MAX_GAIN = 32, 512          # 32 = 1x
+
+def run(*args):
+    return subprocess.run(args, capture_output=True, text=True, timeout=10)
+
+def setup():
+    graph = run("media-ctl", "-p").stdout
+    names = [l.split(": ", 1)[1].split(" (")[0] for l in graph.splitlines() if l.startswith("- entity")]
+    sensor = next((n for n in names if n.startswith(side + " ")), None)
+    if not sensor:
+        raise RuntimeError(f"{side} camera not found")
+    run("media-ctl", "-r")
+    phy = f"msm_csiphy{cam['phy']}"
+    links = (f'"{phy}":1->"msm_csid0":0[1],"msm_csid0":1->"msm_ispif0":0[1],'
+             f'"msm_ispif0":1->"msm_vfe0_rdi0":0[1]')
+    if run("media-ctl", "-l", links).returncode:
+        raise RuntimeError("camera is busy")
+    fmt = f"fmt:SGRBG10_1X10/{W}x{H} field:none"
+    for pad in (f'"{sensor}":0', f'"{phy}":0', '"msm_csid0":0', '"msm_csid0":1',
+                '"msm_ispif0":0', '"msm_vfe0_rdi0":0'):
+        run("media-ctl", "-V", f"{pad}[{fmt}]")
+    video = run("media-ctl", "-e", "msm_vfe0_video0").stdout.strip()
+    run("v4l2-ctl", "-d", video, f"--set-fmt-video=width={W},height={H},pixelformat=pgAA")
+    info = run("v4l2-ctl", "-d", video, "--get-fmt-video").stdout
+    stride = next(int(l.split(":")[1]) for l in info.splitlines() if "Bytes per Line" in l)
+    subdev = run("media-ctl", "-e", sensor).stdout.strip()
+    return video, subdev, stride
+
+class Frames(threading.Thread):
+    """Reads every frame, keeps the newest."""
+    def __init__(self, video, size):
+        super().__init__(daemon=True)
+        self.proc = subprocess.Popen(["v4l2-ctl", "-d", video, "--stream-mmap=4", "--stream-to=-"],
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        self.size, self.data = size, None
+        self.new = threading.Event()
+
+    def run(self):
+        buf = bytearray(self.size)
+        view = memoryview(buf)
+        got = 0
+        while True:
+            n = self.proc.stdout.readinto(view[got:])
+            if not n:
+                self.new.set()
+                return
+            got += n
+            if got == self.size:
+                got = 0
+                if not self.new.is_set():
+                    self.data = bytes(buf)
+                    self.new.set()
+
+    def stop(self):
+        self.proc.terminate()
+        try:
+            self.proc.wait(3)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+
+def unpack(data, stride):
+    """10-bit packed Bayer to 8 bits (the high bits of every pixel)."""
+    a = np.frombuffer(data, np.uint8).reshape(H, stride)[:, :W * 5 // 4]
+    return a.reshape(H, W // 4, 5)[:, :, :4].reshape(H, W)
+
+wb = np.array([1.8, 1.0, 1.5])        # red, green, blue; adapts to the scene
+LUT_SIZE = 1024
+gamma = (255 * (np.arange(LUT_SIZE) / (LUT_SIZE - 1.0)) ** (1 / 2.2)).astype(np.uint8)
+
+def finish(rgb):
+    """White balance and gamma, then turn the picture upright."""
+    rgb = np.clip((rgb - BLACK) * (wb * (LUT_SIZE - 1) / (255 - BLACK)).astype(np.float32),
+                  0, LUT_SIZE - 1).astype(np.uint16)
+    return np.rot90(gamma[rgb], cam["rot"])
+
+def preview(data, stride):
+    """A quarter-size picture, straight from the packed frame (columns 0 and 1
+    of every group of four pixels are bytes 0 and 1 of its five)."""
+    global wb
+    a = np.frombuffer(data, np.uint8).reshape(H, stride)[:, :W * 5 // 4]
+    g1 = a[0::4, 0::5]; r = a[0::4, 1::5]; b = a[1::4, 0::5]; g2 = a[1::4, 1::5]
+    g = ((g1.astype(np.uint16) + g2) >> 1).astype(np.uint8)
+    rgb = np.dstack((r, g, b)).astype(np.float32)
+    means = np.maximum(rgb.reshape(-1, 3).mean(0) - BLACK, 0.5)
+    target = np.clip(means[1] / means, 0.6, 3.0)
+    wb = wb * 0.8 + target * 0.2
+    small = finish(rgb)
+    if cam["mirror"]:
+        small = small[:, ::-1]
+    return np.ascontiguousarray(small), float(means[1]), float(np.percentile(g, 98))
+
+def full(raw):
+    """Bilinear demosaic at full size (GRBG)."""
+    x = np.pad(raw.astype(np.float32), 2, mode="reflect")
+    c = x[1:-1, 1:-1]
+    up, dn, lf, rt = x[:-2, 1:-1], x[2:, 1:-1], x[1:-1, :-2], x[1:-1, 2:]
+    diag = (x[:-2, :-2] + x[:-2, 2:] + x[2:, :-2] + x[2:, 2:]) / 4
+    cross, horiz, vert = (up + dn + lf + rt) / 4, (lf + rt) / 2, (up + dn) / 2
+    c, cross, diag, horiz, vert = (a[1:-1, 1:-1] for a in (c, cross, diag, horiz, vert))
+    r, g, b = (np.empty((H, W), np.float32) for _ in range(3))
+    for (yy, xx), (rv, gv, bv) in {
+            (0, 0): (horiz, c, vert), (0, 1): (c, cross, diag),
+            (1, 0): (diag, cross, c), (1, 1): (vert, c, horiz)}.items():
+        s = (slice(yy, None, 2), slice(xx, None, 2))
+        r[s], g[s], b[s] = rv[s], gv[s], bv[s]
+    return finish(np.dstack((r, g, b)))
+
+def main():
+    try:
+        video, subdev, stride = setup()
+    except Exception as e:
+        say(f"E {e}")
+        return 1
+    exposure, gain = cam["max_exp"] // 2, 64
+
+    def apply():
+        run("v4l2-ctl", "-d", subdev, f"--set-ctrl=exposure={exposure},analogue_gain={gain}")
+
+    apply()
+    frames = Frames(video, stride * H)
+    frames.start()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    stdin = sys.stdin.fileno()
+    shot, shown, settle, pending = False, 0, 0, b""
+    try:
+        while True:
+            if not frames.new.wait(4):
+                say("E the camera sends no picture")
+                return 1
+            frames.new.clear()
+            if frames.proc.poll() is not None or frames.data is None:
+                say("E the camera stopped")
+                return 1
+            while select.select([stdin], [], [], 0)[0]:
+                chunk = os.read(stdin, 256)
+                if not chunk:
+                    return 0
+                pending += chunk
+                if b"shot" in pending:
+                    shot, pending = True, b""
+            data = frames.data
+            shown += 1
+            if shown <= 2:
+                continue
+            img, level, high = preview(data, stride)
+            say(f"F {img.shape[1]} {img.shape[0]}")
+            out.write(img.tobytes())
+            out.flush()
+            # exposure: aim for a mid grey, without burning the highlights
+            settle += 1
+            if settle >= 3:
+                settle = 0
+                factor = np.clip(60.0 / max(level, 1.0), 0.5, 2.0)
+                if high > 245:
+                    factor = min(factor, 0.8)
+                if abs(factor - 1) > 0.12:
+                    total = exposure * gain * factor
+                    exposure = int(np.clip(total / MIN_GAIN, 4, cam["max_exp"]))
+                    gain = int(np.clip(total / exposure, MIN_GAIN, MAX_GAIN))
+                    apply()
+            if shot:
+                shot = False
+                folder = os.path.expanduser("~/Pictures")
+                os.makedirs(folder, exist_ok=True)
+                path = os.path.join(folder, time.strftime("IMG_%Y%m%d_%H%M%S.jpg"))
+                Image.fromarray(np.ascontiguousarray(full(unpack(data, stride)))).save(path, quality=92)
+                say(f"S {path}")
+    except BrokenPipeError:
+        return 0
+    finally:
+        frames.stop()
+
+status = main()
+sys.stderr.flush()
+os._exit(status or 0)     # the reader may be gone: nothing left to flush

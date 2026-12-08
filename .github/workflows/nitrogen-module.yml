@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [port/xiaomi-nitrogen]
-    paths: ["devices/xiaomi-nitrogen/kernel/**", "devices/xiaomi-nitrogen/modules/**", ".github/workflows/nitrogen-module.yml"]
+    paths: ["devices/xiaomi-nitrogen/kernel/**", ".github/workflows/nitrogen-module.yml"]
 
 jobs:
   module:
@@ -51,11 +51,8 @@ jobs:
           mkdir -p ../out/extra
           cp drivers/media/platform/qcom/camss/qcom-camss.ko ../out/extra/
           cp drivers/i2c/busses/i2c-qcom-cci.ko drivers/media/rc/ir-spi.ko ../out/extra/
-          for m in ../devices/xiaomi-nitrogen/modules/*/; do
-            [ -f "$m/Makefile" ] || continue
-            make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M="$(realpath "$m")" modules 2>&1 | tail -20
-            cp "$m"/*.ko ../out/extra/
-          done
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/media/i2c modules 2>&1 | tail -5
+          cp drivers/media/i2c/nitrogen-sensor.ko ../out/extra/
           cat include/config/kernel.release
           modinfo drivers/gpu/drm/panel/panel-tianma-ili7807d.ko | grep -E "vermagic|name|parm"
           ls drivers/input/touchscreen/goodix*.ko

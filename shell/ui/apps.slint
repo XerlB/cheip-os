@@ -516,7 +516,7 @@ export component CameraApp inherits Rectangle {
 
     RoundButton { x: 12px; y: 30px; icon: Icons.flash; outlined: false; }
     AppGear { x: root.land ? root.width - 56px - 112px : root.width - 56px; y: 30px; app: "camera"; }
-    Text { y: 30px; height: 44px; width: root.land ? parent.width - 112px : parent.width; text: "5 MP · 4:3"; color: Theme.muted; font-family: Theme.body; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+    Text { y: 30px; height: 44px; width: root.land ? parent.width - 112px : parent.width; text: !Cam.available ? "5 MP · 4:3" : (Cam.front ? "Front camera · 4:3" : "Rear camera · 4:3"); color: Theme.muted; font-family: Theme.body; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
 
     Rectangle {
         x: 8px; y: root.land ? 78px : 80px;
@@ -527,7 +527,13 @@ export component CameraApp inherits Rectangle {
         Rectangle { x: parent.width * 2 / 3; width: 1px; background: #2c2c2c; }
         Rectangle { y: parent.height / 3; height: 1px; background: #2c2c2c; }
         Rectangle { y: parent.height * 2 / 3; height: 1px; background: #2c2c2c; }
-        Rectangle { width: 64px; height: 64px; border-width: 1.5px; border-color: Theme.accent; border-radius: 10px; }
+        if !Cam.has-frame: Rectangle { width: 64px; height: 64px; border-width: 1.5px; border-color: Theme.accent; border-radius: 10px; }
+        if Cam.has-frame: Image { width: parent.width; height: parent.height; source: Cam.frame; image-fit: contain; }
+        if Cam.available && Cam.status != "": Text {
+            y: parent.height - (root.land ? 84px : 40px); width: parent.width;
+            text: Cam.status; color: white; font-family: Theme.body; font-size: 13px;
+            horizontal-alignment: center;
+        }
         if !Cam.available: Text {
             y: parent.height - (root.land ? 84px : 40px); width: parent.width;
             text: Cam.message; color: Theme.muted; font-family: Theme.body; font-size: 12px;
@@ -577,12 +583,13 @@ export component CameraApp inherits Rectangle {
             background: root.mode == 1 ? #ff3b30 : Theme.text;
             animate width, border-radius { duration: 220ms; easing: Theme.ease; }
         }
-        sh := TouchArea { clicked => { if (root.mode == 1) { root.rec = !root.rec; } } }
+        sh := TouchArea { clicked => { if (root.mode == 1) { root.rec = !root.rec; } else if (Cam.available) { Cam.shoot(); } } }
     }
     RoundButton {
         x: root.land ? root.cx - 22px : root.width - 76px;
         y: root.land ? root.height - 16px - 44px : root.cy - 22px;
         icon: Icons.flip;
+        clicked => { if (Cam.available) { Cam.flip(); } }
     }
 }
 
