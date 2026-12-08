@@ -16,20 +16,23 @@
     "usb",
     "storage",
     "sensors",
+    "rotation",
     "flashlight",
     "power-key",
     "volume-keys",
     "bluetooth",
     "vibration",
     "audio",
-    "camera"
+    "camera",
+    "suspend",
+    "gps"
   ],
   "missing": [
     "wifi",
     "modem",
-    "suspend",
     "cpufreq",
-    "rotation"
+    "fingerprint",
+    "fm-radio"
   ],
   "install": "fastboot",
   "notes": "Cheip OS starts by itself from the boot partition, root filesystem on userdata. Skia on the Adreno 509. No CPU frequency scaling for this chip in mainline yet, so it is a bit slow. Wi-Fi is not working. See README.md."

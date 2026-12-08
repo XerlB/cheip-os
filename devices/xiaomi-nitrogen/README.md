@@ -5,24 +5,25 @@ sdm660-mainline kernel plus the patches in `kernel/`.
 
 ## Status
 
-| Works | Not yet |
+| Works (tried on the phone) | Not working or not possible yet |
 |---|---|
-| Screen, touch, GPU | Wi-Fi |
-| Charging, battery level | Calls, SMS, mobile data |
-| USB, storage | Automatic sleep, CPU frequency scaling |
-| Speaker, main microphone | Earpiece, headphone jack (not tested) |
-| Rear and front cameras (photos; flash and low-resolution video not yet checked) | Autofocus (written, not confirmed), depth camera (so no Portrait mode) |
-| Sensors (detected; no auto-rotate) | SD card (not tested) |
-| Flashlight, power and volume keys | |
-| Bluetooth (scan), vibration | |
-| Suspend-to-idle (one test: woke by alarm; screen, sound, camera, Bluetooth fine after) | |
+| Screen, touch, GPU | Wi-Fi (firmware crash, below) |
+| Charging, battery level, USB, storage | Calls, mobile data |
+| Speaker, main microphone | CPU frequency scaling |
+| Rear and front cameras: photos, flash, video with sound | Depth camera (so no Portrait mode) |
+| Auto-rotate, flashlight, power and volume keys, vibration | Fingerprint reader (driven by a closed TrustZone app) |
+| Automatic sleep, date kept across restarts | FM radio (no sound path) |
+| GPS outdoors | |
+| Bluetooth (scan), modem starts | |
 
-There are no updates over the air for this phone yet. The official channel has
-builds for the Lumia only, so `nitrogen-ota-guard` takes it out of apk's
-repository list and nothing from it can be installed. New versions are flashed
-with fastboot (below). A build with its own signed channel (docs/OTA.md,
-"Unofficial builds") names it in the device package's `ota-base` and `ota-key`;
-none has been published or tried.
+**Not tested:** headphone jack, earpiece, Bluetooth pairing and audio, SIM and
+SMS, SD card, infrared with a TV, autofocus (no clear result).
+
+Updates over the air: the official channel has builds for the Lumia only, so
+`nitrogen-ota-guard` takes it out of apk's repository list. A fork whose owner
+sets the secret `CHEIP_APK_KEY` gets its own signed channel from the workflow
+`nitrogen-cheip.yml` (unofficial, see docs/OTA.md). The kernel is never updated
+over the air: flash `boot.img` and the system image of the same build.
 
 Only the Tianma (ILI7807D) screen is supported. A Mi MAX 3 with another panel
 will stay black.
@@ -76,14 +77,13 @@ shell.env fixes it (a freedreno a5xx batch reordering problem, to report to Mesa
 
 ## Sleep and clock
 
-- Automatic sleep (suspend-to-idle), **not tested on the phone yet**: after
-  30 s with the screen off the shell asks `cheip-sleep` to suspend. The power
-  button, the cable and the next alarm, timer or calendar reminder wake it.
-  It stays awake on a cable, during calls, sound or the flashlight. The log is
-  `/var/log/cheip-sleep.log`; `touch /var/lib/cheip/no-sleep` switches it off.
+- Automatic sleep (suspend-to-idle): after 30 s with the screen off the shell
+  asks `cheip-sleep` to suspend. The power button, the cable and the next alarm,
+  timer or calendar reminder wake it. It stays awake on a cable, during calls,
+  sound or the flashlight. Log: `/var/log/cheip-sleep.log`;
+  `touch /var/lib/cheip/no-sleep` switches it off.
 - The modem cannot wake the phone: before calls work here, that has to be
   solved (`cheip-sleep` stays awake if ModemManager has a modem).
-- A 90 second sleep did not trip the watchdog.
 - The clock chip cannot be set from Linux (it reads 1978). `nitrogen-rtc` saves
   the difference to the real time and puts the date back at start.
 
@@ -96,12 +96,13 @@ is playing may need restarting after plugging.
 ## Camera
 
 - Rear S5K2L7 (CCI bus 0, 0x10, CSIPHY0), front S5K4H7 (CCI bus 1, 0x2d,
-  CSIPHY2). The depth sensor does not answer.
+  CSIPHY2). The depth sensor answers but gives no pictures.
 - Sensor driver: patch 0019. The receiver gives raw pictures only, so
-  `cheip-camera` does colour, white balance and exposure in software: the
-  preview is a few frames a second.
-- Autofocus of the rear camera (`nitrogen_focus.py`, not tried on the phone
-  yet): the lens motor is an AK7374 or a BU64748 on the rear camera's I2C bus,
+  `cheip-camera` does colour, white balance and exposure in software, with the
+  pixel work in `nitrogen_isp.c` on four cores: about 17 pictures a second on
+  the back camera and 25 on the front. A photo combines six frames.
+- Autofocus of the rear camera (`nitrogen_focus.py`, the motor answers but
+  sharper focus was not clearly seen): the lens motor is an AK7374 or a BU64748 on the rear camera's I2C bus,
   powered by GPIO 50. Its settings are read from the vendor partition, and the
   lens is swept for the sharpest middle of the picture.
 - Settings: the front ones come from MediaTek's GPL driver; the rear ones are
@@ -129,7 +130,7 @@ The modem boots and offers its phone, SIM, data and GPS services over QRTR
 
 - ModemManager insists on a network port, and Linux has none for this chip.
   `nitrogen-modem` gives it an empty dummy interface (`mmstub0`) so that the
-  modem shows up for SIM PIN, network registration, signal and SMS .
+  modem shows up for SIM PIN, network registration, signal and SMS.
   Without a SIM it shows as "failed, sim-missing" (checked).
 - Insert the SIM with the phone off (the slot is chosen at start).
 - Mobile data: not working. The data path is the chip's IPA block, version
@@ -139,10 +140,11 @@ The modem boots and offers its phone, SIM, data and GPS services over QRTR
 - `rmtfs` runs read-only (postmarketOS default): the modem's partitions are
   never written, so what the modem saves itself is lost at restart.
 
-The GPS engine starts, but satellite reception has not been checked at a window
-or outdoors yet. To check it (as root):
+GPS works outdoors (up to 21 satellites, about 3 m), with the satellite
+predictions loaded; indoors by a window it found no position. The Weather
+button has not been tried. To check the GPS (as root):
 
-    /usr/libexec/cheip/cheip-location test --xtra
+    /usr/libexec/cheip/cheip-location test --xtra --online
 
 It lists the satellites heard, their signal and the position. `--unlock` removes
 a GPS lock in the modem, `--online` switches the modem's radio on for the test.
