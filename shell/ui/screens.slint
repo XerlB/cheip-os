@@ -683,7 +683,10 @@ component AppDrawer inherits Rectangle {
     property <float> t: root.open ? 1 : 0;
     animate t { duration: Theme.lite ? 260ms : 380ms; easing: root.open ? Theme.decel : Theme.accel; }
     visible: root.t > 0.001;
-    changed t => { if (root.t < 0.001) { root.scroll = 0px; } }
+    changed t => { if (root.t < 0.001) { root.scroll = 0px; root.pull = 0px; } }
+    // opened again before it was fully down
+    property <bool> open-now: root.open;
+    changed open-now => { if (root.open) { root.pull = 0px; } }
 
     property <length> list-y: 88px;
     property <length> cw: (root.width - root.inset-r - 24px) / root.cols;
@@ -779,7 +782,9 @@ component AppDrawer inherits Rectangle {
                             root.scroll = max(0px, min(root.smax, root.scroll - root.vy * 300px));
                         }
                     }
-                    root.pull = 0px;
+                    // closing: it carries on from where the finger left it (back
+                    // to 0 here, it jumped up and then slid down)
+                    if (Shell.drawer-open) { root.pull = 0px; }
                     root.press-index = -1;
                 }
             }
