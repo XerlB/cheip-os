@@ -12,6 +12,8 @@ pub mod controller;
 pub mod ctl_comm;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ctl_camera;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ctl_remote;
 pub mod ctl_files;
 pub mod ctl_settings;
 pub mod ctl_web;

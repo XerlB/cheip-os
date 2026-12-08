@@ -130,7 +130,7 @@ pub fn when(ts: i64, now: NaiveDateTime) -> String {
 }
 
 /// App di sistema: (id, nome, nel dock)
-pub const SYSTEM_APPS: [(&str, &str, bool); 18] = [
+pub const SYSTEM_APPS: [(&str, &str, bool); 19] = [
     ("phone", "Phone", true),
     ("messages", "Messages", true),
     ("browser", "Browser", true),
@@ -149,7 +149,20 @@ pub const SYSTEM_APPS: [(&str, &str, bool); 18] = [
     ("music", "Music", false),
     ("radio", "Radio & Podcasts", false),
     ("mail", "Mail", false),
+    ("remote", "Remote", false),
 ];
+
+/// Apps for hardware not every device has: they exist only where the device
+/// ships their helper
+pub fn supported(id: &str) -> bool {
+    match id {
+        #[cfg(not(target_arch = "wasm32"))]
+        "remote" => crate::ctl_remote::available(),
+        #[cfg(target_arch = "wasm32")]
+        "remote" => false,
+        _ => true,
+    }
+}
 
 /// Cheip apps that start out of the home: installed from the Store
 pub const OPTIONAL_APPS: [&str; 5] = ["music", "radio", "weather", "2048", "tower"];
@@ -186,6 +199,9 @@ pub static REMOVED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::n
 pub static OPTIONAL_ON: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 pub fn removed(id: &str) -> bool {
+    if !supported(id) {
+        return true;
+    }
     if OPTIONAL_APPS.contains(&id) {
         return !OPTIONAL_ON.lock().map(|r| r.iter().any(|x| x == id)).unwrap_or(false);
     }
@@ -226,6 +242,7 @@ pub fn glyph(ui: &AppWindow, id: &str) -> SharedString {
         "music" => i.get_app_music(),
         "radio" => i.get_app_radio(),
         "mail" => i.get_app_mail(),
+        "remote" => i.get_app_remote(),
         "linux.amberol" => i.get_music_f(),
         "linux.foliate" => i.get_doc_f(),
         "linux.tuba" => i.get_message_f(),
@@ -3808,6 +3825,7 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
     #[cfg(not(target_arch = "wasm32"))]
     if live {
         crate::ctl_camera::wire(ui, &st);
+        crate::ctl_remote::wire(ui, &st);
     }
 
     crate::ctl_comm::wire(ui, &st);

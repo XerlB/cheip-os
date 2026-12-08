@@ -34,6 +34,7 @@ source="
 	shell.env
 	60-nitrogen-gpu.rules
 	cheip-camera
+	cheip-ir
 	nitrogen-camera-setup
 	nitrogen-camera.initd
 	nitrogen-audio-setup
@@ -52,6 +53,7 @@ package() {
 	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
 	install -Dm644 "$srcdir"/60-nitrogen-gpu.rules "$pkgdir"/usr/lib/udev/rules.d/60-nitrogen-gpu.rules
 	install -Dm755 "$srcdir"/cheip-camera "$pkgdir"/usr/libexec/cheip/cheip-camera
+	install -Dm755 "$srcdir"/cheip-ir "$pkgdir"/usr/libexec/cheip/cheip-ir
 	install -Dm755 "$srcdir"/nitrogen-camera-setup "$pkgdir"/usr/libexec/cheip/nitrogen-camera-setup
 	install -Dm755 "$srcdir"/nitrogen-camera.initd "$pkgdir"/etc/init.d/nitrogen-camera
 	install -Dm755 "$srcdir"/nitrogen-audio-setup "$pkgdir"/usr/libexec/cheip/nitrogen-audio-setup

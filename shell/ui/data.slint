@@ -432,6 +432,16 @@ export global Cam {
     callback flip();
 }
 
+// TV remote, filled by ctl_remote.rs on devices that ship an infrared helper
+export global Remote {
+    in property <[string]> brands;
+    in-out property <int> brand: 0;
+    // why the last press was not sent
+    in property <string> status: "";
+    callback pick(int);
+    callback send(string);
+}
+
 export global Phone {
     in property <bool> modem-ok: false;
     in property <string> modem-label: "Modem not available";

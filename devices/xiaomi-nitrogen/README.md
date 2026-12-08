@@ -110,4 +110,8 @@ keeps and sends the position rounded to about 1 km. Other apps get no location
 
 ## Infrared
 
-The IR blaster is enabled (`/dev/lirc0`); not checked with a TV yet.
+The IR blaster is enabled (`/dev/lirc0`). The "Remote" app (helper
+`cheip-ir`) sends power, volume, mute and channel for Samsung, LG, Sony,
+Philips (RC5) and Toshiba TVs. Not checked with a TV yet. Kernel patch 0030 is
+needed: this chip's SPI clock cannot run at the rate the unpatched `ir-spi`
+driver asks for.
