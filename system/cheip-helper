@@ -584,6 +584,8 @@ case "${1:-}" in
 			off) rfkill unblock all ;;
 			*) echo "uso: airplane on|off" >&2; exit 2 ;;
 		esac
+		# radios without an rfkill switch: the device ships its own part
+		[ ! -x /usr/libexec/cheip/cheip-airplane ] || /usr/libexec/cheip/cheip-airplane "$2"
 		;;
 	deepsleep)
 		# CPU deep sleep (device tree, from the next start), armed for a test

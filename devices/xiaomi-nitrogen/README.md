@@ -78,7 +78,7 @@ shell.env fixes it (a freedreno a5xx batch reordering problem, to report to Mesa
   `/var/log/cheip-sleep.log`; `touch /var/lib/cheip/no-sleep` switches it off.
 - The modem cannot wake the phone: before calls work here, that has to be
   solved (`cheip-sleep` stays awake if ModemManager has a modem).
-- Patch 0030 keeps the watchdog from resetting a sleeping phone.
+- A 90 second sleep did not trip the watchdog.
 - The clock chip cannot be set from Linux (it reads 1978). `nitrogen-rtc` saves
   the difference to the real time and puts the date back at start.
 
@@ -103,9 +103,20 @@ shell.env fixes it (a freedreno a5xx batch reordering problem, to report to Mesa
 
 ## Modem and GPS
 
-The modem boots and offers its phone, SIM, data and GPS services (checked with
-`qmicli`). ModemManager shows no modem: Linux has no IPA (data path) setup for
-this chip. Calls were not tried (no SIM).
+The modem boots and offers its phone, SIM, data and GPS services over QRTR
+(checked with `qmicli`). Not yet tried with a SIM card.
+
+- ModemManager insists on a network port, and Linux has none for this chip.
+  `nitrogen-modem` gives it an empty dummy interface (`mmstub0`) so that the
+  modem shows up for SIM PIN, network registration, signal and SMS .
+  Without a SIM it shows as "failed, sim-missing" (checked).
+- Insert the SIM with the phone off (the slot is chosen at start).
+- Mobile data: not working. The data path is the chip's IPA block, version
+  2.6L; the Linux `ipa` driver starts at 3.0.
+- Calls: not working. There is no call audio path for this chip in Linux, and
+  where 2G/3G are gone calls also need VoLTE.
+- `rmtfs` runs read-only (postmarketOS default): the modem's partitions are
+  never written, so what the modem saves itself is lost at restart.
 
 The GPS engine starts, but satellite reception has not been checked at a window
 or outdoors yet. To check it (as root):

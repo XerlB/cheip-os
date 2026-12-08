@@ -44,6 +44,10 @@ source="
 	cheip-sleep
 	nitrogen-rtc
 	nitrogen-rtc.initd
+	78-nitrogen-modem.rules
+	nitrogen-modem-watch
+	nitrogen-modem.initd
+	cheip-airplane
 "
 
 build() {
@@ -68,6 +72,15 @@ package() {
 	install -Dm755 "$srcdir"/nitrogen-rtc.initd "$pkgdir"/etc/init.d/nitrogen-rtc
 	mkdir -p "$pkgdir"/etc/runlevels/default
 	ln -s /etc/init.d/nitrogen-rtc "$pkgdir"/etc/runlevels/default/nitrogen-rtc
+	install -Dm644 "$srcdir"/78-nitrogen-modem.rules "$pkgdir"/usr/lib/udev/rules.d/78-nitrogen-modem.rules
+	install -Dm755 "$srcdir"/nitrogen-modem-watch "$pkgdir"/usr/libexec/cheip/nitrogen-modem-watch
+	install -Dm755 "$srcdir"/nitrogen-modem.initd "$pkgdir"/etc/init.d/nitrogen-modem
+	install -Dm755 "$srcdir"/cheip-airplane "$pkgdir"/usr/libexec/cheip/cheip-airplane
+	mkdir -p "$pkgdir"/etc/runlevels/default
+	ln -s /etc/init.d/nitrogen-modem "$pkgdir"/etc/runlevels/default/nitrogen-modem
+	# picks the SIM slot at start; installed with the modem packages but
+	# not switched on by them
+	ln -s /etc/init.d/msm-modem-uim-selection "$pkgdir"/etc/runlevels/default/msm-modem-uim-selection
 	ln -s /etc/init.d/nitrogen-audio "$pkgdir"/etc/runlevels/default/nitrogen-audio
 	ln -s /etc/init.d/nitrogen-camera "$pkgdir"/etc/runlevels/default/nitrogen-camera
 	# Cheip OS lets its author's SSH key in over the USB cable for remote
