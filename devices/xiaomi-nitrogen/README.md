@@ -8,10 +8,11 @@ sdm660-mainline kernel plus the patches in `kernel/`.
 | Works | Not yet |
 |---|---|
 | Screen, touch, GPU | Wi-Fi |
-| Charging, battery level | Bluetooth, audio (not tried) |
+| Charging, battery level | Audio |
 | USB, storage | Calls, SMS, mobile data |
 | Sensors (detected; no auto-rotate) | Camera |
 | Flashlight, power and volume keys | Deep sleep, CPU frequency scaling |
+| Bluetooth (scan), vibration | |
 
 Updates over the air have not been tried: do not install them on this phone yet.
 
@@ -63,3 +64,10 @@ Back to Android: flash the MIUI fastboot ROM.
 
 Both GPU renderers drew broken or flickering text; `FD_MESA_DEBUG=inorder` in
 shell.env fixes it (a freedreno a5xx batch reordering problem, to report to Mesa).
+
+## Camera (work in progress)
+
+Rear S5K2L7 (CCI bus 0, 0x10), front S5K4H7 (CCI bus 1, 0x2d), depth sensor not
+answering. Both answer with their chip IDs; no picture yet. The sensor driver is
+in `modules/camera/` and is not part of the image; its settings files come from
+MediaTek's GPL sensor drivers.

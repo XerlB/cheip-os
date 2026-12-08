@@ -18,11 +18,12 @@
     "sensors",
     "flashlight",
     "power-key",
-    "volume-keys"
+    "volume-keys",
+    "bluetooth",
+    "vibration"
   ],
   "missing": [
     "wifi",
-    "bluetooth",
     "modem",
     "audio",
     "camera",
