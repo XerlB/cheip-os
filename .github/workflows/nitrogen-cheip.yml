@@ -86,6 +86,21 @@ jobs:
           key: ccache-nitrogen-${{ github.run_id }}
           restore-keys: ccache-nitrogen-
 
+      # GitHub answers 429 to the kernel download now and then: keep a copy
+      - uses: actions/cache@v4
+        with:
+          path: kernel.tar.gz
+          key: kernel-sdm660-v7.2.15
+          restore-keys: kernel-sdm660-
+
+      - name: Kernel source tarball
+        run: |
+          TAG="$(sed -n 's/^pkgver=//p' "$APORTS"/device/testing/linux-postmarketos-qcom-sdm660/APKBUILD | head -1)-sdm660"
+          [ -s kernel.tar.gz ] && gzip -t kernel.tar.gz || curl -fsSL --retry 8 --retry-delay 60 --retry-all-errors -o kernel.tar.gz "https://github.com/sdm660-mainline/linux/archive/refs/tags/v$TAG.tar.gz"
+          sudo mkdir -p "$WORK/cache_distfiles"
+          sudo cp kernel.tar.gz "$WORK/cache_distfiles/linux-v$TAG.tar.gz"
+          sudo chmod 777 "$WORK/cache_distfiles"; sudo chmod 666 "$WORK/cache_distfiles/linux-v$TAG.tar.gz"
+
       - name: Build kernel and device package
         run: |
           sh devices/xiaomi-nitrogen/build.sh "$APORTS" "$PWD" || { tail -n 80 "$WORK/log.txt"; exit 1; }
