@@ -1027,6 +1027,11 @@ fn main() {
         ctx.shot("folder-open");
         shell.set_folder_open(false);
         ctx.advance(400);
+        shell.set_drawer_open(true);
+        ctx.advance(800);
+        ctx.shot("app-drawer");
+        shell.set_drawer_open(false);
+        ctx.advance(600);
         // the big widget
         ui.global::<cheip_shell::Sys>().set_w_hero(true);
         ctx.advance(700);

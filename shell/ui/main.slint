@@ -333,7 +333,7 @@ export component AppWindow inherits Window {
     // (not over Detox: its home draws its own, and none at night)
     if root.awake && Shell.screen == ScreenId.home && !Shell.controls-open && !(DetoxG.active && !Shell.app-open): StatusBar {
         system: true; y: 0; width: root.width;
-        fg: Shell.app-open ? Theme.on-surface : Style.wp-ink;
+        fg: Shell.app-open || Shell.drawer-open ? Theme.on-surface : Style.wp-ink;
         animate fg { duration: 220ms; easing: Theme.ease; }
     }
 
@@ -375,6 +375,7 @@ export component AppWindow inherits Window {
         if (Shell.folder-open && !Shell.app-open) { Shell.folder-open = false; return; }
         if (Shell.controls-open) { Shell.controls-open = false; return; }
         if (AppOpts.open) { AppOpts.open = false; return; }
+        if (Shell.drawer-open && !Shell.app-open && Shell.screen == ScreenId.home) { Shell.drawer-open = false; return; }
         if (Shell.app-open) {
             if (Shell.app-id == "settings" && Settings.page != "") { Settings.back(); return; }
             if (Shell.app-id == "files") {
@@ -438,7 +439,7 @@ export component AppWindow inherits Window {
             // no fixed white line over Detox's black (burn-in): the gesture still works
             visible: !(DetoxG.active && !Shell.app-open);
             y: parent.height - 10px; width: 108px + 24px * min(1, gbar.d / gbar.recents-d); height: 5px; border-radius: 2.5px;
-            background: (Shell.app-open || Shell.controls-open) ? Theme.on-surface.with-alpha(0.6) : Style.wp-ink.with-alpha(0.75);
+            background: (Shell.app-open || Shell.controls-open || Shell.drawer-open) ? Theme.on-surface.with-alpha(0.6) : Style.wp-ink.with-alpha(0.75);
         }
         TouchArea {
             moved => {
@@ -473,7 +474,7 @@ export component AppWindow inherits Window {
                         Shell.controls-open = false;
                         // an app's info page over the home goes too
                         // home: every sheet and popup over the home or an app goes too
-                        AppOpts.open = false; Shell.widget-picker = false; Sys.hero-sheet = false; Sys.w-style-sheet = false; Shell.folder-open = false; DetoxG.picking = false; WebG.home-sheet = false; if (Pick.open) { Pick.cancel(); } WebG.menu-open = false; WebG.tabs-open = false; WebG.editing = false; Shell.volume-hud = false;
+                        AppOpts.open = false; Shell.widget-picker = false; Sys.hero-sheet = false; Sys.w-style-sheet = false; Shell.folder-open = false; Shell.drawer-open = false; DetoxG.picking = false; WebG.home-sheet = false; if (Pick.open) { Pick.cancel(); } WebG.menu-open = false; WebG.tabs-open = false; WebG.editing = false; Shell.volume-hud = false;
                         Shell.close-app();
                         Shell.searching = false;
                         Shell.edit-mode = false;
@@ -496,7 +497,7 @@ export component AppWindow inherits Window {
             padding-top: 40px; padding-bottom: 24px; alignment: space-around;
             NavKey {
                 kind: 2; height: 56px;
-                tint: Shell.app-open || Shell.controls-open ? Theme.on-surface : Style.wp-ink;
+                tint: Shell.app-open || Shell.controls-open || Shell.drawer-open ? Theme.on-surface : Style.wp-ink;
                 tap => {
                     Shell.controls-open = false;
                     if (Shell.screen == ScreenId.switcher) { Shell.screen = ScreenId.home; }
@@ -505,11 +506,11 @@ export component AppWindow inherits Window {
             }
             NavKey {
                 kind: 1; height: 56px;
-                tint: Shell.app-open || Shell.controls-open ? Theme.on-surface : Style.wp-ink;
+                tint: Shell.app-open || Shell.controls-open || Shell.drawer-open ? Theme.on-surface : Style.wp-ink;
                 tap => {
                     Shell.controls-open = false;
                     // home: every sheet and popup over the home or an app goes too
-                    AppOpts.open = false; Shell.widget-picker = false; Sys.hero-sheet = false; Sys.w-style-sheet = false; Shell.folder-open = false; DetoxG.picking = false; WebG.home-sheet = false; if (Pick.open) { Pick.cancel(); } WebG.menu-open = false; WebG.tabs-open = false; WebG.editing = false; Shell.volume-hud = false;
+                    AppOpts.open = false; Shell.widget-picker = false; Sys.hero-sheet = false; Sys.w-style-sheet = false; Shell.folder-open = false; Shell.drawer-open = false; DetoxG.picking = false; WebG.home-sheet = false; if (Pick.open) { Pick.cancel(); } WebG.menu-open = false; WebG.tabs-open = false; WebG.editing = false; Shell.volume-hud = false;
                     Shell.close-app();
                     Shell.searching = false;
                     Shell.edit-mode = false;
@@ -518,7 +519,7 @@ export component AppWindow inherits Window {
             }
             NavKey {
                 kind: 0; height: 56px;
-                tint: Shell.app-open || Shell.controls-open ? Theme.on-surface : Style.wp-ink;
+                tint: Shell.app-open || Shell.controls-open || Shell.drawer-open ? Theme.on-surface : Style.wp-ink;
                 tap => { rotwrap.go-back(); }
             }
         }
@@ -534,17 +535,17 @@ export component AppWindow inherits Window {
             NavKey {
                 fixed: root.land;
                 kind: 0;
-                tint: Shell.app-open || Shell.controls-open ? Theme.on-surface : Style.wp-ink;
+                tint: Shell.app-open || Shell.controls-open || Shell.drawer-open ? Theme.on-surface : Style.wp-ink;
                 tap => { rotwrap.go-back(); }
             }
             NavKey {
                 fixed: root.land;
                 kind: 1;
-                tint: Shell.app-open || Shell.controls-open ? Theme.on-surface : Style.wp-ink;
+                tint: Shell.app-open || Shell.controls-open || Shell.drawer-open ? Theme.on-surface : Style.wp-ink;
                 tap => {
                     Shell.controls-open = false;
                     // home: every sheet and popup over the home or an app goes too
-                    AppOpts.open = false; Shell.widget-picker = false; Sys.hero-sheet = false; Sys.w-style-sheet = false; Shell.folder-open = false; DetoxG.picking = false; WebG.home-sheet = false; if (Pick.open) { Pick.cancel(); } WebG.menu-open = false; WebG.tabs-open = false; WebG.editing = false; Shell.volume-hud = false;
+                    AppOpts.open = false; Shell.widget-picker = false; Sys.hero-sheet = false; Sys.w-style-sheet = false; Shell.folder-open = false; Shell.drawer-open = false; DetoxG.picking = false; WebG.home-sheet = false; if (Pick.open) { Pick.cancel(); } WebG.menu-open = false; WebG.tabs-open = false; WebG.editing = false; Shell.volume-hud = false;
                     Shell.close-app();
                     Shell.searching = false;
                     Shell.edit-mode = false;
@@ -554,7 +555,7 @@ export component AppWindow inherits Window {
             NavKey {
                 fixed: root.land;
                 kind: 2;
-                tint: Shell.app-open || Shell.controls-open ? Theme.on-surface : Style.wp-ink;
+                tint: Shell.app-open || Shell.controls-open || Shell.drawer-open ? Theme.on-surface : Style.wp-ink;
                 tap => {
                     Shell.controls-open = false;
                     if (Shell.screen == ScreenId.switcher) { Shell.screen = ScreenId.home; }
@@ -764,7 +765,10 @@ export component AppWindow inherits Window {
     property <bool> off-now: Shell.screen-off;
     changed app-open-now => { kb-sink.focus(); }
     changed app-now => { kb-sink.focus(); }
-    changed screen-now => { kb-sink.focus(); }
+    // the app drawer does not wait under the lock screen, the recent apps or Detox
+    changed screen-now => { kb-sink.focus(); if (Shell.screen != ScreenId.home) { Shell.drawer-open = false; } }
+    property <bool> detox-now: DetoxG.active;
+    changed detox-now => { Shell.drawer-open = false; }
     changed off-now => { kb-sink.focus(); }
     kb := Keyboard {
         // the check key closes it for outside apps too (GTK keeps its field

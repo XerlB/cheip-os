@@ -102,6 +102,8 @@ export global Sys {
     callback standby-pick(string);
     // System navigation: true = Back/Home/Recents buttons, false = gestures
     in-out property <bool> nav-buttons: false;
+    // Swipe up on the home opens the app drawer (Settings > Wallpaper & home)
+    in-out property <bool> app-drawer: true;
     // Home widget: which tiles it shows (Settings > Wallpaper & style)
     in-out property <bool> w-show: false;
     // the big home widget: clock and up to three things chosen
@@ -289,6 +291,9 @@ export global Shell {
     in-out property <bool> searching: false;
     in property <[AppEntry]> apps;
     in property <[AppEntry]> dock;
+    // App drawer (swipe up on the home): every app by name, dock and folders too
+    in property <[AppEntry]> all-apps;
+    in-out property <bool> drawer-open: false;
     in property <[RecentItem]> recents;
     callback open-app(string, length, length, length);
     callback close-app();

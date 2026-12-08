@@ -881,6 +881,7 @@ export component SettingsApp inherits Rectangle {
         }
         Header { text: "   Home screen"; }
         SwitchItem { first: true; label: "App names"; detail: "Show the name under each app"; on: Style.labels; toggled(v) => { Settings.row-toggled("p:labels", v); } }
+        SwitchItem { label: "App drawer"; detail: "Swipe up on the home screen to see all apps"; on: Sys.app-drawer; toggled(v) => { Sys.pref("drawer", v ? 1 : 0); if (!v) { Shell.drawer-open = false; } } }
         SwitchItem { label: "Home widgets"; detail: "Hold an empty spot on the home to add or move them"; on: Sys.w-show; toggled(v) => { Sys.pref("w_show", v ? 1 : 0); } }
         ChoiceItem { label: "Home grid"; value: Style.grid-rows > 0 ? Style.grid-cols + " x " + Style.grid-rows + " (columns x rows)" : Style.grid-cols + " columns"; clicked => { Settings.row-clicked("opt:gridcols"); } }
         ChoiceItem { last: true; label: "Icon size"; value: Style.icon-size == 0 ? "Small" : Style.icon-size == 2 ? "Large" : "Normal"; clicked => { Settings.row-clicked("opt:iconsize"); } }

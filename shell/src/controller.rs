@@ -2045,7 +2045,12 @@ pub fn push_apps(ui: &AppWindow, st: &State) {
         .filter_map(|id| cat.iter().find(|(c, _, _, _)| c == id))
         .map(|(id, n, a, icon)| entry(ui, st, id, n, *a, icon.clone()))
         .collect::<Vec<_>>();
+    // the app drawer: everything, by name
+    let mut by_name: Vec<_> = cat.iter().collect();
+    by_name.sort_by_key(|(_, n, _, _)| n.to_lowercase());
+    let all = by_name.into_iter().map(|(id, n, a, icon)| entry(ui, st, id, n, *a, icon.clone())).collect::<Vec<_>>();
     let g = ui.global::<Shell>();
+    g.set_all_apps(model(all));
     g.set_dock_full(dock.len() >= crate::store::DOCK_MAX);
     g.set_apps(model(grid));
     g.set_dock(model(dock));
@@ -2542,6 +2547,7 @@ fn set_pref_ui(ui: &AppWindow, k: &str, v: i32) {
         "standby_clean" => s.set_standby_clean(v != 0),
         "low_warn" => s.set_low_warn(v),
         "nav_buttons" => s.set_nav_buttons(v != 0),
+        "drawer" => s.set_app_drawer(v != 0),
         "w_show" => s.set_w_show(v != 0),
         // the widgets' look, saved as whole percents
         "hero_alpha" => s.set_hero_alpha(v.clamp(0, 100) as f32 / 100.0),

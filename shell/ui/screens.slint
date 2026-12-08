@@ -668,6 +668,154 @@ component WidgetTile inherits Rectangle {
     }
 }
 
+// The app drawer: every app by name, up from the bottom of the home. It
+// scrolls with one touch area of its own (not a Flickable), so that a swipe
+// down from the top of the list, or on the header, closes it
+component AppDrawer inherits Rectangle {
+    in property <bool> open;
+    in property <length> icon;
+    in property <int> cols;
+    in property <length> inset;
+    in property <length> inset-r;
+    // an app held: the home's menu for it, at this place on the screen
+    callback app-menu(AppEntry, length, length);
+
+    property <float> t: root.open ? 1 : 0;
+    animate t { duration: Theme.lite ? 260ms : 380ms; easing: root.open ? Theme.decel : Theme.accel; }
+    visible: root.t > 0.001;
+    changed t => { if (root.t < 0.001) { root.scroll = 0px; } }
+
+    property <length> list-y: 88px;
+    property <length> cw: (root.width - root.inset-r - 24px) / root.cols;
+    property <length> rh: max(96px, root.icon + 40px);
+    // room at the end for the gesture handle
+    property <length> smax: max(0px, ceil(Shell.all-apps.length / root.cols) * root.rh + 32px - (root.height - root.inset - root.list-y));
+    property <length> scroll: 0px;
+    animate scroll { duration: root.held ? 0ms : 450ms; easing: Theme.decel; }
+    // how far the finger has pulled the whole drawer down
+    property <length> pull: 0px;
+    animate pull { duration: root.held ? 0ms : 260ms; easing: Theme.ease; }
+
+    property <bool> held: false;
+    property <bool> moved: false;
+    property <bool> long: false;
+    property <bool> on-head: false;
+    property <int> press-index: -1;
+    property <length> start-x;
+    property <length> start-y;
+    property <length> start-scroll;
+    property <length> last-y;
+    property <duration> last-t;
+    property <float> vy: 0;
+
+    // place of app i inside the list
+    pure function cell-x(i: int) -> length {
+        return 12px + mod(i, root.cols) * root.cw + (root.cw - root.icon) / 2;
+    }
+    pure function cell-y(i: int) -> length {
+        return floor(i / root.cols) * root.rh + 8px - min(root.scroll, root.smax);
+    }
+    // x, y in the whole drawer
+    pure function index-at(x: length, y: length) -> int {
+        if (y < root.list-y || x < 12px || x >= 12px + root.cols * root.cw) { return -1; }
+        let col = floor((x - 12px) / root.cw);
+        let row = floor((y - root.list-y + min(root.scroll, root.smax)) / root.rh);
+        let i = row * root.cols + col;
+        return i < Shell.all-apps.length ? i : -1;
+    }
+
+    sheet := Rectangle {
+        x: 0; y: (1 - root.t) * root.height + root.pull;
+        width: root.width; height: root.height;
+        background: Theme.surface;
+        border-top-left-radius: 28px; border-top-right-radius: 28px;
+
+        Rectangle { x: (parent.width - 32px) / 2; y: 34px; width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); }
+        Text { x: 24px; y: 48px; text: "All apps"; color: Theme.on-surface; font-family: Theme.display; font-size: 24px; font-weight: 500; }
+
+        Rectangle {
+            x: 0; y: root.list-y; width: parent.width; height: parent.height - root.list-y - root.inset;
+            clip: true;
+            for a[i] in Shell.all-apps: Rectangle {
+                x: root.cell-x(i); y: root.cell-y(i);
+                width: root.icon; height: root.icon;
+                AppIcon { app: a; size: root.icon; interactive: false; pressed: root.held && !root.moved && !root.long && root.press-index == i; }
+                Dot { x: root.icon - 16px; y: -2px; count: a.badge; }
+                Text {
+                    x: -12px; y: root.icon + 4px; width: root.icon + 24px;
+                    text: a.name; color: Theme.on-surface; font-family: Theme.body; font-size: 12px;
+                    horizontal-alignment: center; overflow: elide;
+                }
+            }
+        }
+
+        ta := TouchArea {
+            enabled: root.open;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down) {
+                    root.held = true; root.moved = false; root.long = false; root.vy = 0;
+                    // a list still gliding stops under the finger
+                    root.scroll = min(root.scroll, root.smax);
+                    root.start-scroll = root.scroll;
+                    root.start-x = self.absolute-position.x + self.mouse-x;
+                    root.start-y = self.absolute-position.y + self.mouse-y;
+                    root.last-y = root.start-y; root.last-t = animation-tick();
+                    root.on-head = self.mouse-y < root.list-y;
+                    root.press-index = root.index-at(self.mouse-x, self.mouse-y);
+                } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                    // the finger rested before letting go: no fling
+                    if (animation-tick() - root.last-t > 100ms) { root.vy = 0; }
+                    root.held = false;
+                    if (ev.kind == PointerEventKind.up && !root.long) {
+                        if (root.pull > 90px || (root.pull > 16px && root.vy > 0.5)) {
+                            Shell.drawer-open = false;
+                        } else if (!root.moved) {
+                            if (root.press-index >= 0) {
+                                Shell.open-app(Shell.all-apps[root.press-index].id,
+                                    self.absolute-position.x + root.cell-x(root.press-index),
+                                    self.absolute-position.y + root.list-y + root.cell-y(root.press-index), root.icon);
+                            }
+                        } else if (!root.on-head && abs(root.vy) > 0.3) {
+                            root.scroll = max(0px, min(root.smax, root.scroll - root.vy * 300px));
+                        }
+                    }
+                    root.pull = 0px;
+                    root.press-index = -1;
+                }
+            }
+            moved => {
+                if (root.long) { return; }
+                // screen coordinates: the drawer itself moves under the finger
+                let fx = self.absolute-position.x + self.mouse-x;
+                let fy = self.absolute-position.y + self.mouse-y;
+                if (abs(fx - root.start-x) > 10px || abs(fy - root.start-y) > 10px) { root.moved = true; }
+                if (!root.moved) { return; }
+                let dt = (animation-tick() - root.last-t) / 1ms;
+                if (dt > 0) {
+                    root.vy = root.vy * 0.5 + ((fy - root.last-y) / 1px) / dt * 0.5;
+                    root.last-y = fy; root.last-t = animation-tick();
+                }
+                if (!root.on-head) {
+                    root.scroll = max(0px, min(root.smax, root.start-scroll - (fy - root.start-y)));
+                }
+                // closing: only from the header, or with the list already at its top
+                root.pull = root.on-head || root.start-scroll < 1px ? max(0px, fy - root.start-y) : 0px;
+            }
+        }
+        Timer {
+            interval: 400ms;
+            running: ta.pressed && !root.moved && !root.long && root.press-index >= 0;
+            triggered => {
+                root.long = true;
+                Shell.haptic();
+                root.app-menu(Shell.all-apps[root.press-index],
+                    ta.absolute-position.x + root.cell-x(root.press-index),
+                    ta.absolute-position.y + root.list-y + root.cell-y(root.press-index));
+            }
+        }
+    }
+}
+
 export component HomeScreen inherits Rectangle {
     in property <bool> shown: true;
     // an app is closing into its icon: the home stays still (the hop moved
@@ -853,9 +1001,20 @@ export component HomeScreen inherits Rectangle {
         }
     }
 
+    // a swipe up from the dock's band opens the app drawer too
+    dock-swipe := TouchArea {
+        y: root.dock-y; height: root.height - root.dock-y;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.up) { root.swipe-drawer(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y); }
+        }
+    }
+
     // Long press anywhere empty: edit the home (apps, widgets, dock)
     bg-touch := TouchArea {
         y: 40px; height: root.dock-y - 40px;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.up) { root.swipe-drawer(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y); }
+        }
         clicked => { if (Shell.edit-mode) { Shell.edit-mode = false; } }
     }
     Timer {
@@ -1024,6 +1183,9 @@ export component HomeScreen inherits Rectangle {
                         // Horizontal swipe: next or previous page
                         if (self.mouse-x < self.pressed-x) { root.page = min(root.pages - 1, root.page + 1); }
                         else { root.page = max(0, root.page - 1); }
+                    } else if (!root.long-fired && root.moved-far && ev.kind == PointerEventKind.up
+                               && root.swipe-drawer(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y)) {
+                        // swipe up: the app drawer is open
                     } else if (!root.long-fired && !root.moved-far && ev.kind == PointerEventKind.up
                                && Shell.edit-mode && root.press-index >= 0 && Shell.apps[root.press-index].removable
                                && self.mouse-x < root.slot-x(root.press-index) + 26px
@@ -1149,6 +1311,7 @@ export component HomeScreen inherits Rectangle {
                 pointer-event(ev) => {
                     if (ev.kind == PointerEventKind.down) { self.long = false; self.slid = false; }
                     if (ev.kind == PointerEventKind.up && !self.long && !root.wblock && root.swipe-page(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y)) { self.slid = true; }
+                    if (ev.kind == PointerEventKind.up && !self.long && !root.wblock) { root.swipe-drawer(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y); }
                     if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) { root.wblock = false; root.wedge = 0; }
                 }
                 moved => {
@@ -1204,6 +1367,7 @@ export component HomeScreen inherits Rectangle {
                     pointer-event(ev) => {
                         if (ev.kind == PointerEventKind.down) { self.long = false; self.slid = false; }
                         if (ev.kind == PointerEventKind.up && !self.long && root.wdrag < 0 && root.swipe-page(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y)) { self.slid = true; }
+                        if (ev.kind == PointerEventKind.up && !self.long && root.wdrag < 0) { root.swipe-drawer(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y); }
                         if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
                             root.wedge = 0;
                             if (root.wdrag >= 0 && root.wtarget >= 0 && root.wtarget != root.wdrag) { Shell.widget-move(root.wdrag, root.wtarget); }
@@ -1269,6 +1433,30 @@ export component HomeScreen inherits Rectangle {
             return true;
         }
         return false;
+    }
+
+    // a swipe up on the home: the app drawer (not while arranging the home)
+    function swipe-drawer(dx: length, dy: length) -> bool {
+        if (Sys.app-drawer && !Shell.edit-mode && root.menu-index < 0 && dy < -60px && abs(dy) > abs(dx)) {
+            Shell.drawer-open = true;
+            return true;
+        }
+        return false;
+    }
+    pure function in-dock(id: string) -> bool {
+        return id == Shell.dock[0].id || id == Shell.dock[1].id || id == Shell.dock[2].id || id == Shell.dock[3].id;
+    }
+    property <bool> drawer-now: Shell.drawer-open;
+    changed drawer-now => { root.close-menu(); }
+    AppDrawer {
+        // over the home, under the app menu and the uninstall question
+        z: 20;
+        width: root.width; height: root.height;
+        open: Shell.drawer-open;
+        inset: root.inset; inset-r: root.inset-r;
+        cols: root.land ? max(4, floor(root.uw / 96px)) : root.pcols;
+        icon: max(28px, min(root.base-icon, (root.uw - 24px) / self.cols - 20px));
+        app-menu(a, ax, ay) => { root.open-menu(0, root.in-dock(a.id), a, ax, ay); }
     }
 
     // Page dots
@@ -1359,6 +1547,7 @@ export component HomeScreen inherits Rectangle {
                             root.dock-drag = -1;
                         }
                     }
+                    if (ev.kind == PointerEventKind.up && !self.long) { root.swipe-drawer(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y); }
                 }
                 moved => {
                     // held, then moved: the menu goes and the icon is dragged
@@ -1371,7 +1560,8 @@ export component HomeScreen inherits Rectangle {
                     }
                 }
                 clicked => {
-                    if (!self.long) { Shell.open-app(a.id, self.absolute-position.x, self.absolute-position.y, root.dicon); }
+                    // (a swipe up that ends still on the icon is not a tap)
+                    if (!self.long && self.pressed-y - self.mouse-y < 40px) { Shell.open-app(a.id, self.absolute-position.x, self.absolute-position.y, root.dicon); }
                 }
             }
             Timer {
@@ -1660,7 +1850,7 @@ export component HomeScreen inherits Rectangle {
                 }
                 if !root.menu-dock && !root.menu-app.folder: MenuRow {
                     icon: Icons.edit; label: "Edit home screen";
-                    clicked => { root.close-menu(); Shell.edit-mode = true; }
+                    clicked => { root.close-menu(); Shell.drawer-open = false; Shell.edit-mode = true; }
                 }
                 if !root.menu-app.folder: MenuRow {
                     icon: Icons.info; label: "App info";
