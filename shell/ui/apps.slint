@@ -507,14 +507,23 @@ export component NotesApp inherits Rectangle {
 export component CameraApp inherits Rectangle {
     background: Theme.bg;
     property <int> mode: 0;
-    property <bool> rec: false;
+    // without a camera the screen is a mock-up: its own recording flag
+    property <bool> demo-rec: false;
+    property <bool> rec: Cam.available ? Cam.recording : root.demo-rec;
+    // a real camera shows only what it can do (Portrait needs depth: none yet)
+    property <bool> show-video: !Cam.available || Cam.can-video;
     // landscape (a turned phone, a tablet on its side): the picture on the
     // left, the controls in a column on the right, like a real camera
     property <bool> land: root.width > root.height;
     // portrait: controls under the picture, anchored to the bottom
     property <length> ctl-h: 150px;
 
-    RoundButton { x: 12px; y: 30px; icon: Icons.flash; outlined: false; }
+    if !Cam.available || Cam.can-flash: RoundButton {
+        x: 12px; y: 30px;
+        icon: !Cam.available ? Icons.flash : (Cam.flash ? Icons.flash-f : Icons.flash-off);
+        tint: Cam.flash ? Theme.primary : Theme.on-surface-variant;
+        clicked => { if (Cam.available) { Cam.toggle-flash(); } }
+    }
     AppGear { x: root.land ? root.width - 56px - 112px : root.width - 56px; y: 30px; app: "camera"; }
     Text { y: 30px; height: 44px; width: root.land ? parent.width - 112px : parent.width; text: !Cam.available ? "5 MP · 4:3" : (Cam.front ? "Front camera · 4:3" : "Rear camera · 4:3"); color: Theme.muted; font-family: Theme.body; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
 
@@ -540,8 +549,8 @@ export component CameraApp inherits Rectangle {
             horizontal-alignment: center;
         }
         if root.rec: Rectangle {
-            y: 12px; width: 70px; height: 24px; border-radius: 12px; background: Theme.on-primary;
-            Text { text: "● REC"; color: #ff3b30; font-family: Theme.body; font-size: 12px; font-weight: 600; }
+            y: 12px; width: 90px; height: 24px; border-radius: 12px; background: Theme.on-primary;
+            Text { text: Cam.available ? "● " + Cam.rec-time : "● REC"; color: #ff3b30; font-family: Theme.body; font-size: 12px; font-weight: 600; }
         }
     }
 
@@ -549,21 +558,21 @@ export component CameraApp inherits Rectangle {
     property <length> cx: root.land ? root.width - 56px : root.width / 2;
     property <length> cy: root.land ? root.height / 2 + 14px : root.height - root.ctl-h + 92px;
 
-    if !root.land: HorizontalLayout {
+    if !root.land && !(Cam.available && root.rec): HorizontalLayout {
         y: root.height - root.ctl-h + 4px; height: 32px;
         alignment: center; spacing: 4px;
-        PillButton { label: "Photo"; solid: root.mode == 0; clicked => { root.mode = 0; root.rec = false; } }
-        PillButton { label: "Video"; solid: root.mode == 1; clicked => { root.mode = 1; root.rec = false; } }
-        PillButton { label: "Portrait"; solid: root.mode == 2; clicked => { root.mode = 2; root.rec = false; } }
+        PillButton { label: "Photo"; solid: root.mode == 0; clicked => { root.mode = 0; root.demo-rec = false; } }
+        if root.show-video: PillButton { label: "Video"; solid: root.mode == 1; clicked => { root.mode = 1; root.demo-rec = false; } }
+        if !Cam.available: PillButton { label: "Portrait"; solid: root.mode == 2; clicked => { root.mode = 2; root.demo-rec = false; } }
     }
     // landscape: the modes along the bottom of the picture, the right column
     // keeps last photo (top), shutter (middle) and flip (bottom) apart
-    if root.land: HorizontalLayout {
+    if root.land && !(Cam.available && root.rec): HorizontalLayout {
         x: 8px; width: root.width - 16px - 112px; y: root.height - 16px - 48px; height: 36px;
         alignment: center; spacing: 6px;
-        PillButton { label: "Photo"; solid: root.mode == 0; clicked => { root.mode = 0; root.rec = false; } }
-        PillButton { label: "Video"; solid: root.mode == 1; clicked => { root.mode = 1; root.rec = false; } }
-        PillButton { label: "Portrait"; solid: root.mode == 2; clicked => { root.mode = 2; root.rec = false; } }
+        PillButton { label: "Photo"; solid: root.mode == 0; clicked => { root.mode = 0; root.demo-rec = false; } }
+        if root.show-video: PillButton { label: "Video"; solid: root.mode == 1; clicked => { root.mode = 1; root.demo-rec = false; } }
+        if !Cam.available: PillButton { label: "Portrait"; solid: root.mode == 2; clicked => { root.mode = 2; root.demo-rec = false; } }
     }
 
     // last photo
@@ -583,9 +592,18 @@ export component CameraApp inherits Rectangle {
             background: root.mode == 1 ? #ff3b30 : Theme.text;
             animate width, border-radius { duration: 220ms; easing: Theme.ease; }
         }
-        sh := TouchArea { clicked => { if (root.mode == 1) { root.rec = !root.rec; } else if (Cam.available) { Cam.shoot(); } } }
+        sh := TouchArea {
+            clicked => {
+                if (root.mode == 1) {
+                    if (Cam.available) { Cam.record(); } else { root.demo-rec = !root.demo-rec; }
+                } else if (Cam.available) {
+                    Cam.shoot();
+                }
+            }
+        }
     }
-    RoundButton {
+    // no switching cameras in the middle of a video
+    if !(Cam.available && root.rec): RoundButton {
         x: root.land ? root.cx - 22px : root.width - 76px;
         y: root.land ? root.height - 16px - 44px : root.cy - 22px;
         icon: Icons.flip;

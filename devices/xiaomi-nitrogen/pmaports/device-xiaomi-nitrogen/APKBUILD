@@ -21,6 +21,7 @@ depends="
 	soc-qcom-sdm660
 	soc-qcom-sdm660-rproc
 	alsa-utils
+	ffmpeg
 	py3-numpy
 	py3-pillow
 	python3
@@ -33,6 +34,7 @@ source="
 	nitrogen-modprobe.conf
 	shell.env
 	60-nitrogen-gpu.rules
+	61-nitrogen-flash.rules
 	cheip-camera
 	cheip-ir
 	nitrogen_focus.py
@@ -60,6 +62,7 @@ package() {
 	install -Dm644 "$srcdir"/nitrogen-modprobe.conf "$pkgdir"/etc/modprobe.d/nitrogen.conf
 	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
 	install -Dm644 "$srcdir"/60-nitrogen-gpu.rules "$pkgdir"/usr/lib/udev/rules.d/60-nitrogen-gpu.rules
+	install -Dm644 "$srcdir"/61-nitrogen-flash.rules "$pkgdir"/usr/lib/udev/rules.d/61-nitrogen-flash.rules
 	install -Dm755 "$srcdir"/cheip-camera "$pkgdir"/usr/libexec/cheip/cheip-camera
 	install -Dm755 "$srcdir"/cheip-ir "$pkgdir"/usr/libexec/cheip/cheip-ir
 	install -Dm755 "$srcdir"/nitrogen_focus.py "$pkgdir"/usr/libexec/cheip/nitrogen_focus.py

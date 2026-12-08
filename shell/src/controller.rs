@@ -2644,6 +2644,11 @@ fn screen_timeout_tick(ui: &AppWindow) {
     if !busy && crate::ctl_wl::android_pending() {
         return;
     }
+    // a video recording keeps the screen on, and the time starts over after it
+    if ui.global::<Cam>().get_recording() {
+        crate::keys::LAST_ACTIVITY.store(now, std::sync::atomic::Ordering::Relaxed);
+        return;
+    }
     // Detox night clock: the screen stays on, dim, with only the clock
     if crate::ctl_detox::keep_awake(ui, !busy && last > 0 && now.saturating_sub(last) >= limit) {
         return;

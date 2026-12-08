@@ -1,8 +1,12 @@
 //! Camera screen. The shell knows nothing about the sensors: a device that has
 //! cameras ships a helper that sends preview frames and takes the pictures.
 //!
-//!   helper rear|front          (then reads "shot" lines on stdin)
+//!   helper rear|front          (then reads lines on stdin)
+//!   stdin:  "shot" | "flash on|off" | "rec on|off"
 //!   stdout: "F <w> <h>\n" + w*h*3 bytes RGB | "S <path>\n" | "E <message>\n"
+//!           | "C [flash] [video]\n" (what this camera can do)
+//!           | "R <seconds>\n" while recording, "R -\n" when it ended
+//! End of input stops the camera; a running recording is saved first.
 use crate::controller::{ui_handle, Shared};
 use crate::*;
 use slint::ComponentHandle;
@@ -12,7 +16,7 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const HELPER: &str = "/usr/libexec/cheip/cheip-camera";
 
@@ -33,7 +37,8 @@ fn stop(ui: &AppWindow) {
         if let Some((mut child, stdin)) = p.borrow_mut().take() {
             drop(stdin); // end of input: the helper stops the sensor and exits
             std::thread::spawn(move || {
-                for _ in 0..30 {
+                // time to close a video file
+                for _ in 0..100 {
                     if !matches!(child.try_wait(), Ok(None)) {
                         return;
                     }
@@ -44,7 +49,17 @@ fn stop(ui: &AppWindow) {
             });
         }
     });
-    ui.global::<Cam>().set_has_frame(false);
+    let cam = ui.global::<Cam>();
+    cam.set_has_frame(false);
+    cam.set_recording(false);
+}
+
+/// One command line to the running helper
+fn send(line: &str) -> bool {
+    PROC.with(|p| match p.borrow_mut().as_mut() {
+        Some((_, stdin)) => writeln!(stdin, "{line}").and_then(|_| stdin.flush()).is_ok(),
+        None => false,
+    })
 }
 
 fn start(ui: &AppWindow) {
@@ -61,6 +76,9 @@ fn start(ui: &AppWindow) {
     let run = RUN.load(Ordering::SeqCst);
     std::thread::spawn(move || read_helper(stdout, run));
     PROC.with(|p| *p.borrow_mut() = Some((child, stdin)));
+    if cam.get_flash() {
+        send("flash on");
+    }
 }
 
 fn on_ui(run: u32, f: impl FnOnce(&AppWindow) + Send + 'static) {
@@ -80,9 +98,12 @@ fn read_helper(out: impl Read, run: u32) {
     // run, or a late frame of the camera just left would block the new one
     let pending = Arc::new(AtomicBool::new(false));
     let mut line = String::new();
+    // a message stays up until this time, then new frames clear it again
+    let mut hold = Instant::now();
     loop {
         line.clear();
         if out.read_line(&mut line).unwrap_or(0) == 0 || RUN.load(Ordering::SeqCst) != run {
+            on_ui(run, |ui| ui.global::<Cam>().set_recording(false));
             return;
         }
         let (tag, rest) = line.trim_end().split_once(' ').unwrap_or((line.trim_end(), ""));
@@ -99,20 +120,44 @@ fn read_helper(out: impl Read, run: u32) {
                 }
                 if !pending.swap(true, Ordering::SeqCst) {
                     let pending = pending.clone();
+                    let clear = Instant::now() >= hold;
                     on_ui(run, move |ui| {
                         let cam = ui.global::<Cam>();
                         cam.set_frame(slint::Image::from_rgb8(buf));
                         cam.set_has_frame(true);
-                        cam.set_status("".into());
+                        if clear {
+                            cam.set_status("".into());
+                        }
                         pending.store(false, Ordering::SeqCst);
                     });
                 }
             }
+            "C" => {
+                let flash = rest.split(' ').any(|c| c == "flash");
+                let video = rest.split(' ').any(|c| c == "video");
+                on_ui(run, move |ui| {
+                    let cam = ui.global::<Cam>();
+                    cam.set_can_flash(flash);
+                    cam.set_can_video(video);
+                });
+            }
+            "R" => {
+                let secs = rest.parse::<u32>().ok();
+                on_ui(run, move |ui| {
+                    let cam = ui.global::<Cam>();
+                    if let Some(s) = secs {
+                        cam.set_rec_time(format!("{}:{:02}", s / 60, s % 60).into());
+                    }
+                    cam.set_recording(secs.is_some());
+                });
+            }
             "S" => {
+                hold = Instant::now() + Duration::from_secs(2);
                 let name = Path::new(rest).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 on_ui(run, move |ui| ui.global::<Cam>().set_status(format!("Saved {name}").into()));
             }
             "E" => {
+                hold = Instant::now() + Duration::from_secs(3);
                 let msg = rest.to_string();
                 on_ui(run, move |ui| ui.global::<Cam>().set_status(msg.into()));
             }
@@ -139,13 +184,22 @@ pub fn wire(ui: &AppWindow, _st: &Shared) {
     let weak = ui.as_weak();
     cam.on_shoot(move || {
         let Some(ui) = weak.upgrade() else { return };
-        PROC.with(|p| {
-            if let Some((_, stdin)) = p.borrow_mut().as_mut() {
-                if writeln!(stdin, "shot").and_then(|_| stdin.flush()).is_ok() {
-                    ui.global::<Cam>().set_status("Hold still…".into());
-                }
-            }
-        });
+        if send("shot") {
+            ui.global::<Cam>().set_status("Hold still…".into());
+        }
+    });
+    let weak = ui.as_weak();
+    cam.on_toggle_flash(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let cam = ui.global::<Cam>();
+        cam.set_flash(!cam.get_flash());
+        send(if cam.get_flash() { "flash on" } else { "flash off" });
+    });
+    let weak = ui.as_weak();
+    cam.on_record(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        // the helper answers with "R", which moves the button
+        send(if ui.global::<Cam>().get_recording() { "rec off" } else { "rec on" });
     });
 
     // The sensor runs only while the camera is the app on a lit screen

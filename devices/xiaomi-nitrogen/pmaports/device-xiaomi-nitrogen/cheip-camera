@@ -5,10 +5,13 @@
 
 Preview frames go to stdout ("F <w> <h>\\n" + RGB), a "shot" line on stdin
 saves a JPEG in ~/Pictures ("S <path>\\n"), end of input stops the sensor.
+"C flash video" says what this camera can do, "flash on|off" and "rec on|off"
+use it; while recording "R <seconds>" comes once a second, "R -" at the end,
+and the video is in ~/Movies.
 The receiver only delivers raw Bayer data, so colour, white balance and
 exposure are done here in software.
 """
-import os, select, signal, subprocess, sys, threading, time
+import ctypes, os, select, shutil, signal, subprocess, sys, threading, time
 
 os.environ["PATH"] = os.environ.get("PATH", "") + ":/usr/sbin:/sbin"
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
@@ -27,14 +30,18 @@ except ImportError as e:
 
 # rot: quarter turns counter-clockwise to stand the picture up
 CAMS = {
-    "rear":  dict(phy=0, w=2016, h=1512, rot=3, mirror=False, max_exp=3100),
-    "front": dict(phy=2, w=1632, h=1224, rot=1, mirror=True, max_exp=2500),
+    "rear":  dict(phy=0, w=2016, h=1512, rot=3, mirror=False, max_exp=3100, flash=True),
+    "front": dict(phy=2, w=1632, h=1224, rot=1, mirror=True, max_exp=2500, flash=False),
 }
 side = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in CAMS else "rear"
 cam = CAMS[side]
 W, H = cam["w"], cam["h"]
 BLACK = 16.0
 MIN_GAIN, MAX_GAIN = 32, 512          # 32 = 1x
+LED = "/sys/class/leds/white:flash"
+# a flash photo is taken this long after the LED lit up: time for exposure and
+# white balance to follow. The LED switches itself off after 1.28 s
+FLASH_SETTLE = 0.9
 
 def run(*args):
     return subprocess.run(args, capture_output=True, text=True, timeout=10)
@@ -158,7 +165,126 @@ def autofocus(subdev):
         print(f"focus: off: {e}", file=sys.stderr)
         return None
 
+class Led:
+    """The two LEDs next to the rear camera."""
+    def __init__(self):
+        self.before = None                # torch level to go back to
+        self.strobing = False
+
+    @staticmethod
+    def read(name):
+        with open(f"{LED}/{name}") as f:
+            return f.read().strip()
+
+    @staticmethod
+    def write(name, value):
+        try:
+            with open(f"{LED}/{name}", "w") as f:
+                f.write(str(value))
+            return True
+        except OSError as e:
+            print(f"cheip-camera: {name}: {e}", file=sys.stderr)
+            return False
+
+    def on(self, strobe):
+        """strobe: the bright, self-ending flash of a photo; else steady light."""
+        try:
+            if self.before is None:
+                self.before = self.read("brightness")
+            if strobe:
+                try:
+                    if (self.write("flash_timeout", self.read("max_flash_timeout"))
+                            and self.write("flash_brightness", self.read("max_flash_brightness"))
+                            and self.write("flash_strobe", 1)):
+                        self.strobing = True
+                        return True
+                except OSError:
+                    pass                  # no flash mode: use the steady light
+            return self.write("brightness", self.read("max_brightness"))
+        except OSError as e:
+            print(f"cheip-camera: no flash LED: {e}", file=sys.stderr)
+            return False
+
+    def off(self):
+        if self.before is None:
+            return
+        if self.strobing:
+            self.write("flash_strobe", 0)
+            self.strobing = False
+        self.write("brightness", 0)
+        if self.before != "0":            # the flashlight was on: leave it on
+            self.write("brightness", self.before)
+        self.before = None
+
+LIBC = ctypes.CDLL(None)
+
+def stop_with_us():
+    """In ffmpeg's process: end the file if this helper dies, or it would go on
+    recording the microphone."""
+    LIBC.prctl(1, signal.SIGINT)          # PR_SET_PDEATHSIG
+
+class Recorder:
+    """The preview pictures and the microphone into an MP4 (ffmpeg). Pictures
+    are stamped with the time they arrive, so an uneven rate stays in step."""
+    def __init__(self, w, h):
+        folder = os.path.expanduser("~/Movies")
+        os.makedirs(folder, exist_ok=True)
+        self.path = os.path.join(folder, time.strftime("VID_%Y%m%d_%H%M%S.mp4"))
+        try:                              # one sample: is the microphone free?
+            self.sound = not run("arecord", "-q", "-D", "default", "-f", "S16_LE", "-r", "48000",
+                                 "-c", "1", "-s", "1", "-t", "raw", "/dev/null").returncode
+        except (OSError, subprocess.TimeoutExpired):
+            self.sound = False
+        args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-thread_queue_size", "16", "-use_wallclock_as_timestamps", "1", "-f", "rawvideo",
+                "-pixel_format", "rgb24", "-video_size", f"{w}x{h}", "-framerate", "30", "-i", "pipe:0"]
+        if self.sound:
+            args += ["-thread_queue_size", "1024", "-f", "alsa", "-sample_rate", "48000",
+                     "-channels", "1", "-i", "default"]
+        args += ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p",
+                 "-fps_mode", "vfr", "-g", "36",
+                 # in pieces while recording, so a cut-off file still plays
+                 "-movflags", "+hybrid_fragmented+frag_keyframe"]
+        if self.sound:
+            args += ["-c:a", "aac", "-b:a", "96k"]    # not -shortest: it stalls for 10 s
+        self.proc = subprocess.Popen(args + [self.path], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                     preexec_fn=stop_with_us)
+        self.start = time.monotonic()
+        self.told = 0                     # last second reported
+
+    def add(self, img):
+        try:
+            self.proc.stdin.write(img.tobytes())
+            self.proc.stdin.flush()
+            return True
+        except OSError:                   # ffmpeg is gone (disk full, ...)
+            return False
+
+    def close(self):
+        """Ends the file. True if there is a video."""
+        try:
+            self.proc.stdin.close()
+        except OSError:
+            pass
+        try:                              # the microphone never ends by itself
+            self.proc.wait(0.3 if self.sound else 3)
+        except subprocess.TimeoutExpired:
+            self.proc.send_signal(signal.SIGINT)      # still writes a whole file
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+        ok = self.proc.returncode in (0, 255) and os.path.exists(self.path) and os.path.getsize(self.path) > 0
+        if not ok:
+            try:
+                os.remove(self.path)
+            except OSError:
+                pass
+        return ok
+
 def main():
+    global wb, boost
     try:
         video, subdev, stride = setup()
     except Exception as e:
@@ -176,6 +302,23 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     stdin = sys.stdin.fileno()
     shot, shown, settle, pending = False, 0, 0, b""
+    led, flash, rec, record = Led(), False, None, False
+    flashing, saved = None, None      # a flash photo under way, and what to restore
+    caps = []
+    if cam["flash"] and os.path.exists(LED):
+        caps.append("flash")
+    if shutil.which("ffmpeg"):
+        caps.append("video")
+    say(" ".join(["C"] + caps))
+
+    def end_recording():
+        nonlocal rec
+        done, rec = rec, None
+        led.off()
+        ok = done.close()
+        say("R -")
+        say(f"S {done.path}" if ok else "E the video could not be saved")
+
     try:
         while True:
             if not frames.new.wait(4):
@@ -189,22 +332,50 @@ def main():
                 chunk = os.read(stdin, 256)
                 if not chunk:
                     return 0
-                pending += chunk
-                if b"shot" in pending:
-                    shot, pending = True, b""
+                *lines, pending = (pending + chunk).split(b"\n")
+                for line in lines:
+                    if line == b"shot":
+                        shot = rec is None
+                    elif line.startswith(b"flash "):
+                        flash = line == b"flash on" and "flash" in caps
+                        if rec:
+                            led.on(strobe=False) if flash else led.off()
+                    elif line.startswith(b"rec "):
+                        record = line == b"rec on" and "video" in caps
+            if record and rec is None and flashing is None and shown > 2:
+                try:
+                    rec = Recorder(img.shape[1], img.shape[0])
+                    if flash:
+                        led.on(strobe=False)
+                    say("R 0")
+                    if not rec.sound:
+                        say("E recording without sound: the microphone is not available")
+                except OSError as e:
+                    record = False
+                    say("R -")
+                    say(f"E cannot record: {e.strerror}")
+            elif not record and rec:
+                end_recording()
             data = frames.data
             shown += 1
             if shown <= 2:
                 continue
-            if af:
+            if af and flashing is None:   # the flash is not a new scene
                 af.frame(data, stride)
             focusing = af is not None and af.busy     # exposure and shot wait for it
             img, level, high = preview(data, stride)
             say(f"F {img.shape[1]} {img.shape[0]}")
             out.write(img.tobytes())
             out.flush()
+            if rec:
+                # the front preview is a mirror, the video is not
+                if not rec.add(np.ascontiguousarray(img[:, ::-1]) if cam["mirror"] else img):
+                    record = False
+                    end_recording()
+                elif int(time.monotonic() - rec.start) != rec.told:
+                    rec.told = int(time.monotonic() - rec.start)
+                    say(f"R {rec.told}")
             maxed = exposure >= cam["max_exp"] and gain >= MAX_GAIN
-            global boost
             boost = boost * 0.7 + 0.3 * (float(np.clip(40.0 / max(level - 0.0, 1.0), 1.0, 4.0)) if maxed else 1.0)
             # exposure: aim for a mid grey, without burning the highlights
             settle += 1
@@ -218,19 +389,35 @@ def main():
                     exposure = int(np.clip(total / MIN_GAIN, 4, cam["max_exp"]))
                     gain = int(np.clip(total / exposure, MIN_GAIN, MAX_GAIN))
                     apply()
+            if shot and flash and not focusing:
+                if flashing is None:
+                    saved = exposure, gain, wb, boost
+                    if led.on(strobe=True):
+                        flashing, boost, settle = time.monotonic(), 1.0, 0
+                        continue
+                elif time.monotonic() - flashing < FLASH_SETTLE:
+                    continue
             if shot and not focusing:
                 shot = False
+                led.off()                   # the picture is already in `data`
                 folder = os.path.expanduser("~/Pictures")
                 os.makedirs(folder, exist_ok=True)
                 path = os.path.join(folder, time.strftime("IMG_%Y%m%d_%H%M%S.jpg"))
                 Image.fromarray(np.ascontiguousarray(full(unpack(data, stride)))).save(path, quality=92)
                 say(f"S {path}")
+                if flashing is not None:    # back to the light without flash
+                    flashing = None
+                    exposure, gain, wb, boost = saved
+                    apply()
     except BrokenPipeError:
         return 0
     finally:
+        led.off()
         if af:
             af.close()          # park the lens while the camera bus is powered
         frames.stop()
+        if rec:                 # the camera app was left: keep the video
+            rec.close()
 
 status = main()
 sys.stderr.flush()

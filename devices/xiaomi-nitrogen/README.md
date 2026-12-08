@@ -11,7 +11,7 @@ sdm660-mainline kernel plus the patches in `kernel/`.
 | Charging, battery level | Calls, SMS, mobile data |
 | USB, storage | Automatic sleep, CPU frequency scaling |
 | Speaker, main microphone | Earpiece, headphone jack (not tested) |
-| Rear and front cameras (photos) | Video recording, autofocus (written, not tried yet), depth camera |
+| Rear and front cameras (photos; flash and low-resolution video not yet checked) | Autofocus (written, not confirmed), depth camera (so no Portrait mode) |
 | Sensors (detected; no auto-rotate) | SD card (not tested) |
 | Flashlight, power and volume keys | |
 | Bluetooth (scan), vibration | |
@@ -95,6 +95,12 @@ shell.env fixes it (a freedreno a5xx batch reordering problem, to report to Mesa
   lens is swept for the sharpest middle of the picture.
 - Settings: the front ones come from MediaTek's GPL driver; the rear ones are
   read on the phone from its own vendor partition (`nitrogen-camera-setup`).
+- Flash (rear only): a photo fires the LED's flash mode for about a second and
+  takes the picture once the exposure has followed. `61-nitrogen-flash.rules`
+  lets the shell's user do that.
+- Video: the preview pictures (378x504 rear, 306x408 front) and the microphone,
+  encoded by ffmpeg into `~/Movies`. No Portrait mode: it needs the depth
+  camera (or a person-detection model).
 
 ## Sound
 

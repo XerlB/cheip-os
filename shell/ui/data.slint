@@ -428,8 +428,16 @@ export global Cam {
     in property <bool> has-frame: false;
     in property <string> status: "";
     in-out property <bool> front: false;
+    // what the running camera can do, told by the helper
+    in property <bool> can-flash: false;
+    in property <bool> can-video: false;
+    in-out property <bool> flash: false;
+    in property <bool> recording: false;
+    in property <string> rec-time: "0:00";
     callback shoot();
     callback flip();
+    callback toggle-flash();
+    callback record();
 }
 
 // TV remote, filled by ctl_remote.rs on devices that ship an infrared helper
