@@ -37,7 +37,14 @@ case "${1:-}" in
 		# package that is not on the phone yet
 		R=$(grep -m1 'cheip-os/ota' /etc/apk/repositories)
 		echo "$R" > /run/cheip-ota-repos
-		PK="cheip-shell postmarketos-ui-cheip linux-postmarketos-qcom-msm8226"
+		PK="cheip-shell postmarketos-ui-cheip"
+		# A device names its own packages in this file; without it, the
+		# Lumia kernel
+		if [ -f /usr/share/cheip/ota-packages ]; then
+			PK="$PK $(grep -Ex '[a-z0-9][a-z0-9._+-]*' /usr/share/cheip/ota-packages | tr '\n' ' ')"
+		else
+			PK="$PK linux-postmarketos-qcom-msm8226"
+		fi
 		# Store apps that are installed get their updates too
 		PK="$PK $(apk info 2>/dev/null | grep '^cheip-app-' | tr '\n' ' ')"
 		# A package left behind (a new dependency only the full index has: 0.4.85

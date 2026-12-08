@@ -55,6 +55,11 @@ source="
 	nitrogen-modem-watch
 	nitrogen-modem.initd
 	cheip-airplane
+	nitrogen-ota-guard
+	nitrogen-ota.initd
+	ota-packages
+	ota-base
+	ota-key
 "
 
 build() {
@@ -102,6 +107,18 @@ package() {
 	# Cheip OS lets its author's SSH key in over the USB cable for remote
 	# repairs. Off on this phone; delete this file to switch it on
 	install -Dm644 /dev/null "$pkgdir"/var/lib/cheip/remote-off
+	# Updates over the air: never from the official repository (no build for
+	# this phone there), see nitrogen-ota-guard
+	install -Dm755 "$srcdir"/nitrogen-ota-guard "$pkgdir"/usr/libexec/cheip/nitrogen-ota-guard
+	install -Dm755 "$srcdir"/nitrogen-ota-guard "$pkgdir"/etc/apk/commit_hooks.d/nitrogen-ota.sh
+	install -Dm755 "$srcdir"/nitrogen-ota.initd "$pkgdir"/etc/init.d/nitrogen-ota
+	ln -s /etc/init.d/nitrogen-ota "$pkgdir"/etc/runlevels/default/nitrogen-ota
+	# packages of this phone that an update brings besides the shared system
+	install -Dm644 "$srcdir"/ota-packages "$pkgdir"/usr/share/cheip/ota-packages
+	install -Dm644 "$srcdir"/ota-base "$pkgdir"/usr/share/cheip/ota-base
+	if grep -q 'BEGIN PUBLIC KEY' "$srcdir"/ota-key; then
+		install -Dm644 "$srcdir"/ota-key "$pkgdir"/etc/apk/keys/cheip-nitrogen.rsa.pub
+	fi
 }
 
 sha512sums=""

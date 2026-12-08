@@ -17,7 +17,12 @@ sdm660-mainline kernel plus the patches in `kernel/`.
 | Bluetooth (scan), vibration | |
 | Suspend-to-idle (one test: woke by alarm; screen, sound, camera, Bluetooth fine after) | |
 
-Updates over the air have not been tried: do not install them on this phone yet.
+There are no updates over the air for this phone yet. The official channel has
+builds for the Lumia only, so `nitrogen-ota-guard` takes it out of apk's
+repository list and nothing from it can be installed. New versions are flashed
+with fastboot (below). A build with its own signed channel (docs/OTA.md,
+"Unofficial builds") names it in the device package's `ota-base` and `ota-key`;
+none has been published or tried.
 
 Only the Tianma (ILI7807D) screen is supported. A Mi MAX 3 with another panel
 will stay black.
