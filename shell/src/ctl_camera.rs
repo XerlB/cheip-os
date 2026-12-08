@@ -11,14 +11,13 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 const HELPER: &str = "/usr/libexec/cheip/cheip-camera";
 
 /// Which helper run is current: frames of an older one are dropped
 static RUN: AtomicU32 = AtomicU32::new(0);
-/// A frame is waiting to be shown: drop new ones until it is
-static PENDING: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     static PROC: RefCell<Option<(Child, ChildStdin)>> = const { RefCell::new(None) };
@@ -59,7 +58,6 @@ fn start(ui: &AppWindow) {
     };
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else { return };
     cam.set_status("Starting…".into());
-    PENDING.store(false, Ordering::SeqCst);
     let run = RUN.load(Ordering::SeqCst);
     std::thread::spawn(move || read_helper(stdout, run));
     PROC.with(|p| *p.borrow_mut() = Some((child, stdin)));
@@ -78,6 +76,9 @@ fn on_ui(run: u32, f: impl FnOnce(&AppWindow) + Send + 'static) {
 
 fn read_helper(out: impl Read, run: u32) {
     let mut out = BufReader::new(out);
+    // a frame is waiting to be shown: drop new ones until it is. One flag per
+    // run, or a late frame of the camera just left would block the new one
+    let pending = Arc::new(AtomicBool::new(false));
     let mut line = String::new();
     loop {
         line.clear();
@@ -96,13 +97,14 @@ fn read_helper(out: impl Read, run: u32) {
                 if out.read_exact(buf.make_mut_bytes()).is_err() {
                     return;
                 }
-                if !PENDING.swap(true, Ordering::SeqCst) {
+                if !pending.swap(true, Ordering::SeqCst) {
+                    let pending = pending.clone();
                     on_ui(run, move |ui| {
                         let cam = ui.global::<Cam>();
                         cam.set_frame(slint::Image::from_rgb8(buf));
                         cam.set_has_frame(true);
                         cam.set_status("".into());
-                        PENDING.store(false, Ordering::SeqCst);
+                        pending.store(false, Ordering::SeqCst);
                     });
                 }
             }

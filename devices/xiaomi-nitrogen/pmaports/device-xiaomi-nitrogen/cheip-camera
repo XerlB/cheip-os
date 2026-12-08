@@ -100,12 +100,13 @@ def unpack(data, stride):
     return a.reshape(H, W // 4, 5)[:, :, :4].reshape(H, W)
 
 wb = np.array([1.8, 1.0, 1.5])        # red, green, blue; adapts to the scene
+boost = 1.0                           # digital gain, when the sensor is at its limit
 LUT_SIZE = 1024
 gamma = (255 * (np.arange(LUT_SIZE) / (LUT_SIZE - 1.0)) ** (1 / 2.2)).astype(np.uint8)
 
 def finish(rgb):
     """White balance and gamma, then turn the picture upright."""
-    rgb = np.clip((rgb - BLACK) * (wb * (LUT_SIZE - 1) / (255 - BLACK)).astype(np.float32),
+    rgb = np.clip((rgb - BLACK) * (wb * boost * (LUT_SIZE - 1) / (255 - BLACK)).astype(np.float32),
                   0, LUT_SIZE - 1).astype(np.uint16)
     return np.rot90(gamma[rgb], cam["rot"])
 
@@ -182,6 +183,9 @@ def main():
             say(f"F {img.shape[1]} {img.shape[0]}")
             out.write(img.tobytes())
             out.flush()
+            maxed = exposure >= cam["max_exp"] and gain >= MAX_GAIN
+            global boost
+            boost = boost * 0.7 + 0.3 * (float(np.clip(40.0 / max(level - 0.0, 1.0), 1.0, 4.0)) if maxed else 1.0)
             # exposure: aim for a mid grey, without burning the highlights
             settle += 1
             if settle >= 3:
