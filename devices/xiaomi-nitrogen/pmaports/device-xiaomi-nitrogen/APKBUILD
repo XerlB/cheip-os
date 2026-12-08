@@ -4,7 +4,7 @@ maintainer="XerlB <XerlB@users.noreply.github.com>"
 pkgname=device-xiaomi-nitrogen
 pkgdesc="Xiaomi Mi MAX 3"
 pkgver=1
-pkgrel=7
+pkgrel=8
 url="https://postmarketos.org"
 license="MIT"
 arch="aarch64"
@@ -20,6 +20,7 @@ depends="
 	msm-firmware-loader
 	soc-qcom-sdm660
 	soc-qcom-sdm660-rproc
+	alsa-utils
 	py3-numpy
 	py3-pillow
 	python3
@@ -35,6 +36,9 @@ source="
 	cheip-camera
 	nitrogen-camera-setup
 	nitrogen-camera.initd
+	nitrogen-audio-setup
+	nitrogen-audio.initd
+	nitrogen-asound.conf
 "
 
 build() {
@@ -49,7 +53,11 @@ package() {
 	install -Dm755 "$srcdir"/cheip-camera "$pkgdir"/usr/libexec/cheip/cheip-camera
 	install -Dm755 "$srcdir"/nitrogen-camera-setup "$pkgdir"/usr/libexec/cheip/nitrogen-camera-setup
 	install -Dm755 "$srcdir"/nitrogen-camera.initd "$pkgdir"/etc/init.d/nitrogen-camera
+	install -Dm755 "$srcdir"/nitrogen-audio-setup "$pkgdir"/usr/libexec/cheip/nitrogen-audio-setup
+	install -Dm755 "$srcdir"/nitrogen-audio.initd "$pkgdir"/etc/init.d/nitrogen-audio
+	install -Dm644 "$srcdir"/nitrogen-asound.conf "$pkgdir"/etc/alsa/conf.d/90-nitrogen.conf
 	mkdir -p "$pkgdir"/etc/runlevels/default
+	ln -s /etc/init.d/nitrogen-audio "$pkgdir"/etc/runlevels/default/nitrogen-audio
 	ln -s /etc/init.d/nitrogen-camera "$pkgdir"/etc/runlevels/default/nitrogen-camera
 	# Cheip OS lets its author's SSH key in over the USB cable for remote
 	# repairs. Off on this phone; delete this file to switch it on

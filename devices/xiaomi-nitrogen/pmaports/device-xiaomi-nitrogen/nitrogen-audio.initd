@@ -1,0 +1,10 @@
+#!/sbin/openrc-run
+description="Mi MAX 3 sound: amplifier file and mixer paths"
+command=/usr/libexec/cheip/nitrogen-audio-setup
+command_background=true
+pidfile=/run/nitrogen-audio.pid
+
+depend() {
+	need localmount
+	after modules alsasound
+}
