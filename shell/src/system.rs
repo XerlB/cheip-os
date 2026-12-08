@@ -663,7 +663,7 @@ pub fn has_light_sensor() -> bool {
 }
 
 pub fn has_accelerometer() -> bool {
-    iio_has("in_accel")
+    iio_has("in_accel") || crate::accel::find().is_some()
 }
 
 /// A GNSS receiver the kernel exposes, or the device's location helper

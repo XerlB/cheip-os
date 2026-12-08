@@ -18,6 +18,7 @@ pub mod ctl_files;
 pub mod ctl_settings;
 pub mod ctl_web;
 pub mod ctl_mem;
+pub mod accel;
 pub mod ctl_rotate;
 pub mod ctl_bright;
 pub mod ctl_battery;

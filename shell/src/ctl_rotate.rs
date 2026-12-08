@@ -2,6 +2,9 @@
 //! IIO) says how the phone is held, the backend turns the screen and the
 //! interface turns into place with an animation.
 //!
+//! How the chip sits comes from the driver's in_mount_matrix. A device whose
+//! driver gets it wrong sets CHEIP_ACCEL_MOUNT (same format) in its shell.env.
+//!
 //! Apps, the home and the shade turn; the lock screen stays upright.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -20,23 +23,22 @@ thread_local! {
     static TIMER: std::cell::RefCell<Option<slint::Timer>> = const { std::cell::RefCell::new(None) };
 }
 
-fn accel_dir() -> Option<std::path::PathBuf> {
-    std::fs::read_dir("/sys/bus/iio/devices").ok()?.flatten().map(|e| e.path()).find(|p| p.join("in_accel_x_raw").exists())
-}
-
-fn read(dir: &std::path::Path, axis: &str) -> Option<f32> {
-    std::fs::read_to_string(dir.join(format!("in_accel_{axis}_raw"))).ok()?.trim().parse().ok()
-}
-
-/// "a, b, c; d, e, f; g, h, i" from in_mount_matrix (identity when missing)
-fn mount_matrix(dir: &std::path::Path) -> [[f32; 3]; 3] {
-    let id = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let Ok(t) = std::fs::read_to_string(dir.join("in_mount_matrix")) else { return id };
+/// "a, b, c; d, e, f; g, h, i", the format of in_mount_matrix
+fn parse_matrix(t: &str) -> Option<[[f32; 3]; 3]> {
     let v: Vec<f32> = t.split(|c| c == ',' || c == ';').filter_map(|x| x.trim().parse().ok()).collect();
     if v.len() != 9 {
-        return id;
+        return None;
     }
-    [[v[0], v[1], v[2]], [v[3], v[4], v[5]], [v[6], v[7], v[8]]]
+    Some([[v[0], v[1], v[2]], [v[3], v[4], v[5]], [v[6], v[7], v[8]]])
+}
+
+/// The device's own setting, else the driver's, else identity
+fn mount_matrix(dir: &std::path::Path) -> [[f32; 3]; 3] {
+    std::env::var("CHEIP_ACCEL_MOUNT")
+        .ok()
+        .and_then(|t| parse_matrix(&t))
+        .or_else(|| std::fs::read_to_string(dir.join("in_mount_matrix")).ok().and_then(|t| parse_matrix(&t)))
+        .unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
 }
 
 /// How the phone is held, from one reading: None when flat or unsure
@@ -47,7 +49,8 @@ fn orientation(x: f32, y: f32, z: f32) -> Option<u32> {
         return None;
     }
     if ax > ay * 1.6 {
-        // left and right were swapped on the Lumia 735: x > 0 is the top to the left
+        // set by trial on the Lumia 735: x > 0 draws the top of the interface
+        // along the left edge of the panel (that edge is the one held up)
         return Some(if x > 0.0 { 270 } else { 90 });
     }
     if ay > ax * 1.6 {
@@ -57,7 +60,7 @@ fn orientation(x: f32, y: f32, z: f32) -> Option<u32> {
     None
 }
 
-/// Sensor thread: reads 5 times a second while auto-rotate is on and the
+/// Sensor thread: reads a few times a second while auto-rotate is on and the
 /// screen is on; the same answer three times in a row counts
 fn start_sensor() {
     // no sensor (and no threads) in the browser demo
@@ -70,8 +73,8 @@ fn start_sensor() {
     std::thread::spawn(|| {
         // the driver is a module: at boot it can show up after the shell
         let mut tries = 0;
-        let dir = loop {
-            if let Some(d) = accel_dir() {
+        let accel = loop {
+            if let Some(d) = crate::accel::find() {
                 break d;
             }
             tries += 1;
@@ -82,21 +85,36 @@ fn start_sensor() {
             }
             std::thread::sleep(std::time::Duration::from_secs(1));
         };
-        let m = mount_matrix(&dir);
-        eprintln!("rotate: accelerometer at {}, mount {:?}", dir.display(), m);
+        let m = mount_matrix(&accel.dir);
+        let how = if accel.buffered { "buffered" } else { "files" };
+        eprintln!("rotate: accelerometer at {} ({how}), mount {:?}", accel.dir.display(), m);
+        // a buffered reading starts and stops the sensor: a bit less often
+        let pause = std::time::Duration::from_millis(if accel.buffered { 300 } else { 200 });
         let (mut last, mut same) = (None, 0);
         let mut logged = 0;
+        let (mut first, mut failed) = (true, 0);
         while RUNNING.load(Ordering::SeqCst) {
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            std::thread::sleep(pause);
             if !SCREEN_ON.load(Ordering::Relaxed) {
                 continue;
             }
-            let (Some(rx), Some(ry), Some(rz)) = (read(&dir, "x"), read(&dir, "y"), read(&dir, "z")) else { continue };
+            let Some([rx, ry, rz]) = accel.read() else {
+                failed += 1;
+                if failed == 10 {
+                    eprintln!("rotate: the accelerometer gives no reading");
+                }
+                continue;
+            };
+            failed = 0;
             // the chip sits turned on the board: the device tree's mount
             // matrix brings its axes to the phone's
             let x = m[0][0] * rx + m[0][1] * ry + m[0][2] * rz;
             let y = m[1][0] * rx + m[1][1] * ry + m[1][2] * rz;
             let z = m[2][0] * rx + m[2][1] * ry + m[2][2] * rz;
+            if first {
+                eprintln!("rotate: first reading x {x} y {y} z {z}");
+                first = false;
+            }
             let o = orientation(x, y, z);
             if logged < 5 && o.is_some() && o != last {
                 eprintln!("rotate: x {x} y {y} z {z} -> {o:?}");
