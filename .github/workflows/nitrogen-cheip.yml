@@ -3,17 +3,40 @@ name: Mi MAX 3 Cheip OS image
 # Cheip OS for the Xiaomi Mi MAX 3 (xiaomi-nitrogen, aarch64): the shell
 # cross-compiled with Skia, then a postmarketOS image (OpenRC) with our kernel.
 # Nothing here contains vendor files. Output: artifact "nitrogen-cheip".
+#
+# Over-the-air updates (unofficial channel): only when the secret CHEIP_APK_KEY
+# (an RSA private key of the fork's owner) exists. The signed repository is then
+# artifact "nitrogen-ota"; it goes on GitHub Pages only with "publish" ticked.
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the update to phones (GitHub Pages)
+        type: boolean
+        default: false
+
+env:
+  OTA_BASE: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/ota
 
 jobs:
   shell:
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    env:
+      HAS_KEY: ${{ secrets.CHEIP_APK_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Version
-        run: sed -i "0,/^version = .*/s//version = \"$(tr -d ' \n' < RELEASE)\"/" shell/Cargo.toml
+        run: |
+          VER="$(tr -d ' \n' < RELEASE)"
+          if [ "$HAS_KEY" = true ]; then
+            # every build newer than the last, and look for them on our channel
+            VER="$VER-$GITHUB_RUN_NUMBER"
+            URL="$(echo "$OTA_BASE" | tr 'A-Z' 'a-z')/stable/devices/xiaomi-nitrogen/manifest.json"
+            sed -i "s|^\(pub const DEFAULT_MANIFEST: &str = \).*|\1\"$URL\";|" shell/src/update.rs
+            grep -n "const DEFAULT_MANIFEST" shell/src/update.rs
+          fi
+          sed -i "0,/^version = .*/s//version = \"$VER\"/" shell/Cargo.toml
       - name: Alpine edge aarch64 sysroot
         run: sh devices/xiaomi-nitrogen/build/cross-sysroot-aarch64.sh "$PWD/sysroot"
       - uses: dtolnay/rust-toolchain@stable
@@ -35,6 +58,8 @@ jobs:
     needs: shell
     runs-on: ubuntu-latest
     timeout-minutes: 240
+    env:
+      HAS_KEY: ${{ secrets.CHEIP_APK_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -58,6 +83,24 @@ jobs:
           echo "WORK=$WORK" >> "$GITHUB_ENV"
           echo "APORTS=$(pmbootstrap config aports)" >> "$GITHUB_ENV"
 
+      - name: Update signing key
+        if: env.HAS_KEY == 'true'
+        env:
+          CHEIP_APK_KEY: ${{ secrets.CHEIP_APK_KEY }}
+        run: |
+          mkdir -p "$WORK/config_abuild" "$WORK/config_apk_keys"
+          (umask 077; printf '%s\n' "$CHEIP_APK_KEY" > "$WORK/config_abuild/cheip-nitrogen.rsa")
+          openssl rsa -in "$WORK/config_abuild/cheip-nitrogen.rsa" -pubout -out cheip-nitrogen.rsa.pub
+          cp cheip-nitrogen.rsa.pub "$WORK/config_abuild/"
+          cp cheip-nitrogen.rsa.pub "$WORK/config_apk_keys/"
+          echo 'PACKAGER_PRIVKEY="/home/pmos/.abuild/cheip-nitrogen.rsa"' > "$WORK/config_abuild/abuild.conf"
+          sudo chown -R 12345:12345 "$WORK/config_abuild"
+          # what the phone trusts and where it looks (nitrogen-ota-guard)
+          D=devices/xiaomi-nitrogen/pmaports/device-xiaomi-nitrogen
+          cat cheip-nitrogen.rsa.pub >> "$D/ota-key"
+          echo "$OTA_BASE" | tr 'A-Z' 'a-z' >> "$D/ota-base"
+          sed -i "s/^pkgrel=.*/pkgrel=$((100 + GITHUB_RUN_NUMBER))/" "$D/APKBUILD"
+
       - uses: actions/download-artifact@v4
         with:
           name: shell-aarch64
@@ -66,8 +109,11 @@ jobs:
       - name: Cheip OS packages
         run: |
           VER="$(tr -d ' \n' < RELEASE)"
+          SHOWN="$VER"
+          if [ "$HAS_KEY" = true ]; then SHOWN="$VER-$GITHUB_RUN_NUMBER"; VER="$VER.$GITHUB_RUN_NUMBER"; fi
           echo "VER=$VER" >> "$GITHUB_ENV"
-          sed -i "0,/^version = .*/s//version = \"$VER\"/" shell/Cargo.toml
+          echo "SHOWN=$SHOWN" >> "$GITHUB_ENV"
+          sed -i "0,/^version = .*/s//version = \"$SHOWN\"/" shell/Cargo.toml
           sed -i "s/^pkgver=.*/pkgver=$VER/" packaging/cheip-shell/APKBUILD packaging/postmarketos-ui-cheip/APKBUILD
           # the cross-compiled shell goes into the source tarball (APKBUILD uses it)
           chmod 755 prebuilt/cheip-shell-aarch64 && git add -f prebuilt/cheip-shell-aarch64
@@ -125,6 +171,56 @@ jobs:
             out/*.img
           if-no-files-found: error
 
+      # No kernel in updates: the phone has one boot partition, a bad kernel
+      # there could only be repaired over the cable
+      - name: Signed update repository
+        if: env.HAS_KEY == 'true'
+        run: |
+          PKGDIR="$(ls -d "$WORK"/packages/*/aarch64 | head -1)"
+          R=ota/stable/devices/xiaomi-nitrogen
+          mkdir -p "$R/aarch64" "$R/noarch"
+          for p in cheip-shell postmarketos-ui-cheip device-xiaomi-nitrogen; do
+            sudo sh -c "cp $PKGDIR/$p-[0-9]*.apk $R/aarch64/"
+          done
+          sudo cp -r "$R/aarch64" "$WORK/chroot_native/tmp/ota"
+          pmbootstrap chroot --add=abuild,apk-tools -- sh -c 'cd /tmp/ota && apk index --allow-untrusted -o APKINDEX.tar.gz *.apk && abuild-sign -k /home/pmos/.abuild/cheip-nitrogen.rsa APKINDEX.tar.gz'
+          sudo cp "$WORK/chroot_native/tmp/ota/APKINDEX.tar.gz" "$R/aarch64/"
+          sudo chown -R "$USER" ota
+          cp "$R"/aarch64/postmarketos-ui-cheip-*.apk "$R/noarch/"
+          python3 - "$SHOWN" "$(git log -1 --format=%s "$GITHUB_SHA")" > "$R/manifest.json" <<'PY'
+          import json, sys
+          print(json.dumps({"version": sys.argv[1], "notes": "Unofficial Mi MAX 3 build. " + sys.argv[2],
+                            "devices": ["xiaomi,nitrogen"], "apps": json.load(open("shell/apps.json"))}, indent=2))
+          PY
+          mkdir -p ota/test && cp -r ota/stable/devices ota/test/
+          cat "$R/manifest.json"; ls -lR ota/stable
+
+      - uses: actions/upload-artifact@v4
+        if: env.HAS_KEY == 'true'
+        with:
+          name: nitrogen-ota
+          path: ota
+          if-no-files-found: error
+
       - name: Log on failure
         if: failure()
         run: tail -n 200 "$WORK/log.txt" || true
+
+  publish:
+    needs: image
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nitrogen-ota
+          path: site/ota
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
