@@ -119,8 +119,15 @@ is playing may need restarting after plugging.
 - The speaker amplifier is a TAS2559 on the secondary MI2S, driven by the
   TAS2557 driver. `nitrogen-audio-setup` takes its DSP file from the phone's
   vendor partition and marks it as mono (the "aac" speaker variant; the
-  "goer" one is not selected automatically). The second amplifier (TAS2560)
-  is not driven.
+  "goer" one is not selected automatically).
+- A second amplifier (TAS2560, I2C 0x4d) is fed by the TAS2559. The stock
+  settings say the TAS2559 drives the earpiece, so the TAS2560 should be the
+  loudspeaker (not yet checked by ear). Patches 0037 and 0038 add it, off by
+  default: mixer switches "TAS2559 Switch" and "TAS2560 Switch", changeable
+  while nothing has played for a few seconds. Not tried on the phone. The
+  PM660L earpiece output is not used by this phone.
+- Headphone jack: not tried. The kernel side (codec, jack detection) is there;
+  nothing switches the sound over to it yet.
 - Playback uses PCM 0 and recording PCM 1: the audio DSP refuses both on one.
 
 ## Modem and GPS
