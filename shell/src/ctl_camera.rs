@@ -153,7 +153,9 @@ pub fn wire(ui: &AppWindow, _st: &Shared) {
     let timer = slint::Timer::default();
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(300), move || {
         let Some(ui) = weak.upgrade() else { return };
-        let wanted = ui.global::<Shell>().get_app_id() == "camera" && !ui.global::<Shell>().get_screen_off();
+        // app-id stays after the app closes: it must also be open, and in front
+        let sh = ui.global::<Shell>();
+        let wanted = sh.get_app_open() && sh.get_app_id() == "camera" && sh.get_screen() == ScreenId::Home && !sh.get_screen_off();
         let running = PROC.with(|p| p.borrow().is_some());
         if wanted && !running {
             start(&ui);
