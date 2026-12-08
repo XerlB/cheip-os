@@ -146,6 +146,18 @@ def full(raw):
         r[s], g[s], b[s] = rv[s], gv[s], bv[s]
     return finish(np.dstack((r, g, b)))
 
+def autofocus(subdev):
+    """Rear camera only; without it the camera works as before."""
+    if side != "rear":
+        return None
+    try:
+        from nitrogen_focus import AutoFocus
+        with open(f"/sys/class/video4linux/{os.path.basename(subdev)}/name") as f:
+            return AutoFocus(f.read().strip(), W, H)
+    except Exception as e:
+        print(f"focus: off: {e}", file=sys.stderr)
+        return None
+
 def main():
     try:
         video, subdev, stride = setup()
@@ -160,6 +172,7 @@ def main():
     apply()
     frames = Frames(video, stride * H)
     frames.start()
+    af = autofocus(subdev)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     stdin = sys.stdin.fileno()
     shot, shown, settle, pending = False, 0, 0, b""
@@ -183,6 +196,9 @@ def main():
             shown += 1
             if shown <= 2:
                 continue
+            if af:
+                af.frame(data, stride)
+            focusing = af is not None and af.busy     # exposure and shot wait for it
             img, level, high = preview(data, stride)
             say(f"F {img.shape[1]} {img.shape[0]}")
             out.write(img.tobytes())
@@ -192,7 +208,7 @@ def main():
             boost = boost * 0.7 + 0.3 * (float(np.clip(40.0 / max(level - 0.0, 1.0), 1.0, 4.0)) if maxed else 1.0)
             # exposure: aim for a mid grey, without burning the highlights
             settle += 1
-            if settle >= 3:
+            if settle >= 3 and not focusing:
                 settle = 0
                 factor = np.clip(60.0 / max(level, 1.0), 0.5, 2.0)
                 if high > 245:
@@ -202,7 +218,7 @@ def main():
                     exposure = int(np.clip(total / MIN_GAIN, 4, cam["max_exp"]))
                     gain = int(np.clip(total / exposure, MIN_GAIN, MAX_GAIN))
                     apply()
-            if shot:
+            if shot and not focusing:
                 shot = False
                 folder = os.path.expanduser("~/Pictures")
                 os.makedirs(folder, exist_ok=True)
@@ -212,6 +228,8 @@ def main():
     except BrokenPipeError:
         return 0
     finally:
+        if af:
+            af.close()          # park the lens while the camera bus is powered
         frames.stop()
 
 status = main()

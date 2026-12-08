@@ -84,5 +84,6 @@ if not os.path.exists(f"{FW}/rear.regs"):
         make_rear()
     except Exception as e:
         print(f"nitrogen-camera-setup: {e}", file=sys.stderr)
-for module in ("i2c-qcom-cci", "qcom-camss", "nitrogen-sensor"):
+subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "nitrogen_focus.py"), "setup"])
+for module in ("i2c-dev", "i2c-qcom-cci", "qcom-camss", "nitrogen-sensor"):
     subprocess.run(["modprobe", module])

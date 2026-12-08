@@ -11,7 +11,7 @@ sdm660-mainline kernel plus the patches in `kernel/`.
 | Charging, battery level | Calls, SMS, mobile data |
 | USB, storage | Automatic sleep, CPU frequency scaling |
 | Speaker, main microphone | Earpiece, headphone jack (not tested) |
-| Rear and front cameras (photos) | Video recording, autofocus, depth camera |
+| Rear and front cameras (photos) | Video recording, autofocus (written, not tried yet), depth camera |
 | Sensors (detected; no auto-rotate) | SD card (not tested) |
 | Flashlight, power and volume keys | |
 | Bluetooth (scan), vibration | |
@@ -88,7 +88,11 @@ shell.env fixes it (a freedreno a5xx batch reordering problem, to report to Mesa
   CSIPHY2). The depth sensor does not answer.
 - Sensor driver: patch 0019. The receiver gives raw pictures only, so
   `cheip-camera` does colour, white balance and exposure in software: the
-  preview is a few frames a second and there is no autofocus.
+  preview is a few frames a second.
+- Autofocus of the rear camera (`nitrogen_focus.py`, not tried on the phone
+  yet): the lens motor is an AK7374 or a BU64748 on the rear camera's I2C bus,
+  powered by GPIO 50. Its settings are read from the vendor partition, and the
+  lens is swept for the sharpest middle of the picture.
 - Settings: the front ones come from MediaTek's GPL driver; the rear ones are
   read on the phone from its own vendor partition (`nitrogen-camera-setup`).
 
