@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [port/xiaomi-nitrogen]
-    paths: ["devices/xiaomi-nitrogen/kernel/**", ".github/workflows/nitrogen-module.yml"]
+    paths: ["devices/xiaomi-nitrogen/kernel/**", "devices/xiaomi-nitrogen/modules/**", ".github/workflows/nitrogen-module.yml"]
 
 jobs:
   module:
@@ -39,6 +39,15 @@ jobs:
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/power/supply modules 2>&1 | tail -20
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/iio/adc modules 2>&1 | tail -20
           make ARCH=arm64 LLVM=1 -j"$(nproc)" qcom/sdm636-xiaomi-nitrogen.dtb 2>&1 | tail -20
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/i2c/busses modules 2>&1 | tail -5
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/media/rc modules 2>&1 | tail -5
+          mkdir -p ../out/extra
+          cp drivers/i2c/busses/i2c-qcom-cci.ko drivers/media/rc/ir-spi.ko ../out/extra/
+          for m in ../devices/xiaomi-nitrogen/modules/*/; do
+            [ -f "$m/Makefile" ] || continue
+            make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M="$(realpath "$m")" modules 2>&1 | tail -20
+            cp "$m"/*.ko ../out/extra/
+          done
           cat include/config/kernel.release
           modinfo drivers/gpu/drm/panel/panel-tianma-ili7807d.ko | grep -E "vermagic|name|parm"
           ls drivers/input/touchscreen/goodix*.ko

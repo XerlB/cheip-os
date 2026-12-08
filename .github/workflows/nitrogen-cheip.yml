@@ -5,9 +5,6 @@ name: Mi MAX 3 Cheip OS image
 # Nothing here contains vendor files. Output: artifact "nitrogen-cheip".
 on:
   workflow_dispatch:
-  push:
-    branches: [port/xiaomi-nitrogen]
-    paths: ["devices/xiaomi-nitrogen/**", "system/**", "packaging/**", "shell/**", ".github/workflows/nitrogen-cheip.yml"]
 
 jobs:
   shell:
