@@ -9,14 +9,14 @@ sdm660-mainline kernel plus the patches in `kernel/`.
 |---|---|
 | Screen, touch, GPU | Wi-Fi (firmware crash, below) |
 | Charging, battery level, USB, storage | Calls, mobile data |
-| Speaker, main microphone | CPU frequency scaling |
+| Loudspeaker, earpiece, headphones (plug detection, tone in both ears), main microphone | CPU frequency scaling |
 | Rear and front cameras: photos, flash, video with sound | Depth camera (so no Portrait mode) |
 | Auto-rotate, flashlight, power and volume keys, vibration | Fingerprint reader (driven by a closed TrustZone app) |
 | Automatic sleep, date kept across restarts | FM radio (no sound path) |
 | GPS outdoors | |
 | Bluetooth (scan), modem starts | |
 
-**Not tested:** headphone jack, earpiece, Bluetooth pairing and audio, SIM and
+**Not tested:** headset microphone, Bluetooth pairing and audio, SIM and
 SMS, SD card, infrared with a TV, autofocus (no clear result).
 
 Updates over the air: the official channel has builds for the Lumia only, so
@@ -116,18 +116,13 @@ is playing may need restarting after plugging.
 
 ## Sound
 
-- The speaker amplifier is a TAS2559 on the secondary MI2S, driven by the
-  TAS2557 driver. `nitrogen-audio-setup` takes its DSP file from the phone's
-  vendor partition and marks it as mono (the "aac" speaker variant; the
-  "goer" one is not selected automatically).
-- A second amplifier (TAS2560, I2C 0x4d) is fed by the TAS2559. The stock
-  settings say the TAS2559 drives the earpiece, so the TAS2560 should be the
-  loudspeaker (not yet checked by ear). Patches 0037 and 0038 add it, off by
-  default: mixer switches "TAS2559 Switch" and "TAS2560 Switch", changeable
-  while nothing has played for a few seconds. Not tried on the phone. The
-  PM660L earpiece output is not used by this phone.
-- Headphone jack: not tried. The kernel side (codec, jack detection) is there;
-  nothing switches the sound over to it yet.
+- The speakers are two amplifiers on the secondary MI2S, driven by the
+  TAS2557 driver: the TAS2559 (0x4c) feeds the earpiece at the top, the TAS2560
+  (0x4d) the loudspeaker at the bottom (patches 0037 and 0038; tried: each one
+  alone and both together). `nitrogen-audio-setup` takes the DSP file from the
+  phone's vendor partition and marks it as mono, then switches both on
+  ("TAS2560 Switch", "Configuration 4"). For calls later: TAS2559 only,
+  Configuration 3. No speaker calibration is loaded.
 - Playback uses PCM 0 and recording PCM 1: the audio DSP refuses both on one.
 
 ## Modem and GPS
