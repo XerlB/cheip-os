@@ -1,6 +1,6 @@
 # Xiaomi Mi MAX 3 (`xiaomi-nitrogen`)
 
-Snapdragon 636, 6 GB RAM, Adreno 509, 6.9" 1080x2160 LCD. postmarketOS with the
+Snapdragon 636, 4 GB RAM (the 6 GB model was not tried), Adreno 509, 6.9" 1080x2160 LCD. postmarketOS with the
 sdm660-mainline kernel plus the patches in `kernel/`.
 
 ## Status

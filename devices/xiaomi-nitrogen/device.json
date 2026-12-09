@@ -3,7 +3,7 @@
   "codename": "xiaomi-nitrogen",
   "arch": "aarch64",
   "chip": "Snapdragon 636 (SDM636)",
-  "ram": "6 GB",
+  "ram": "4 GB",
   "pmos_device": "xiaomi-nitrogen",
   "status": "port",
   "maintainer": "XerlB",
