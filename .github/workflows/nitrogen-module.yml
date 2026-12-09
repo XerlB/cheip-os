@@ -48,7 +48,9 @@ jobs:
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/i2c/busses modules 2>&1 | tail -5
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/media/rc modules 2>&1 | tail -5
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/media/platform/qcom/camss modules 2>&1 | tail -5
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=sound/soc/codecs modules 2>&1 | tail -8
           mkdir -p ../out/extra
+          cp sound/soc/codecs/snd-soc-tas2557.ko ../out/extra/
           cp drivers/media/platform/qcom/camss/qcom-camss.ko ../out/extra/
           cp drivers/i2c/busses/i2c-qcom-cci.ko drivers/media/rc/ir-spi.ko ../out/extra/
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/media/i2c modules 2>&1 | tail -5
