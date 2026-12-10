@@ -55,6 +55,8 @@ jobs:
           cp drivers/i2c/busses/i2c-qcom-cci.ko drivers/media/rc/ir-spi.ko ../out/extra/
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/media/i2c modules 2>&1 | tail -5
           cp drivers/media/i2c/nitrogen-sensor.ko ../out/extra/
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/net/wireless/ath/ath10k modules 2>&1 | tail -5
+          cp drivers/net/wireless/ath/ath10k/ath10k_core.ko drivers/net/wireless/ath/ath10k/ath10k_snoc.ko ../out/extra/
           cat include/config/kernel.release
           modinfo drivers/gpu/drm/panel/panel-tianma-ili7807d.ko | grep -E "vermagic|name|parm"
           ls drivers/input/touchscreen/goodix*.ko
