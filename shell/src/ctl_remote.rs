@@ -38,7 +38,7 @@ fn run(args: &[&str]) -> (String, String) {
 /// The code sets of the TV and their marks, shown on the test screen
 fn load_sets(tv: String) {
     std::thread::spawn(move || {
-        let (_, out) = run(&["sets", &tv]);
+        let (_, out) = run(&["sets", tv.as_str()]);
         let mut sets = vec![];
         let mut marks = vec![];
         for line in out.lines() {
@@ -47,7 +47,7 @@ fn load_sets(tv: String) {
             sets.push(SharedString::from(f.next().unwrap_or("")));
             marks.push(SharedString::from(f.next().unwrap_or("")));
         }
-        let custom = tv != "" && sets.len() == 1 && sets[0] == "Yours";
+        let custom = tv != "" && sets.len() == 1 && sets[0].as_str() == "Yours";
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = ui_handle() {
                 let r = ui.global::<Remote>();
@@ -136,7 +136,7 @@ pub fn wire(ui: &AppWindow, st: &Shared) {
         let r = ui.global::<Remote>();
         let Some(brand) = r.get_brands().row_data(r.get_brand() as usize) else { return };
         std::thread::spawn(move || {
-            let (err, _) = run(&["mark", &brand, &i.to_string(), &verdict]);
+            let (err, _) = run(&["mark", brand.as_str(), i.to_string().as_str(), verdict.as_str()]);
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_handle() {
                     ui.global::<Remote>().set_status(err.into());
@@ -152,7 +152,7 @@ pub fn wire(ui: &AppWindow, st: &Shared) {
         let addr = addr.trim().to_string();
         let keys: Vec<String> = keys.iter().map(|k| if k.trim().is_empty() { "-".into() } else { k.trim().to_string() }).collect();
         std::thread::spawn(move || {
-            let mut args: Vec<&str> = vec!["custom", "add", &name, &proto, &addr];
+            let mut args: Vec<&str> = vec!["custom", "add", name.as_str(), proto.as_str(), addr.as_str()];
             args.extend(keys.iter().map(|k| k.as_str()));
             let (err, _) = run(&args);
             let _ = slint::invoke_from_event_loop(move || {
@@ -173,7 +173,7 @@ pub fn wire(ui: &AppWindow, st: &Shared) {
         let Some(brand) = r.get_brands().row_data(r.get_brand() as usize) else { return };
         r.set_testing(false);
         std::thread::spawn(move || {
-            let _ = run(&["custom", "del", &brand]);
+            let _ = run(&["custom", "del", brand.as_str()]);
             load_brands(String::new());
         });
     });
