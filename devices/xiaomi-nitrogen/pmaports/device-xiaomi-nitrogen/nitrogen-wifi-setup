@@ -1,0 +1,17 @@
+#!/bin/sh
+# Wi-Fi of the Mi MAX 3 (WCN3990). The chip's firmware needs this phone's own
+# calibration file (bdwlan.bin, from the modem partition) as board.bin; the
+# generic board-2.bin of linux-firmware makes the firmware never report ready.
+D=/lib/firmware/ath10k/WCN3990/hw1.0
+SRC=/run/msm-firmware-loader/mnt/modem/image/bdwlan.bin
+
+for i in $(seq 1 120); do
+	[ -s "$SRC" ] && break
+	sleep 1
+done
+[ -s "$SRC" ] || { echo "no calibration file at $SRC"; exit 1; }
+
+mkdir -p "$D"
+rm -f "$D"/board-2.bin "$D"/board-2.bin.zst
+cp "$SRC" "$D/board.bin"
+modprobe ath10k_snoc
