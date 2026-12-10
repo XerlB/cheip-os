@@ -7,7 +7,7 @@ sdm660-mainline kernel plus the patches in `kernel/`.
 
 | Works (tried on the phone) | Not working or not possible yet |
 |---|---|
-| Screen, touch, GPU | Wi-Fi 5 GHz (not seen yet) |
+| Screen, touch, GPU, Wi-Fi (2.4 GHz connect, internet) | 5 GHz Wi-Fi (not seen yet) |
 | Charging, battery level, USB, storage | Calls, mobile data |
 | Loudspeaker, earpiece, headphones (plug detection, tone in both ears), main microphone | CPU frequency scaling |
 | Rear and front cameras: photos, flash, video with sound | Depth camera (so no Portrait mode) |
