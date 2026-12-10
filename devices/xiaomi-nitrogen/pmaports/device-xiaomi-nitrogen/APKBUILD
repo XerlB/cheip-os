@@ -4,7 +4,7 @@ maintainer="XerlB <XerlB@users.noreply.github.com>"
 pkgname=device-xiaomi-nitrogen
 pkgdesc="Xiaomi Mi MAX 3"
 pkgver=1
-pkgrel=15
+pkgrel=16
 url="https://postmarketos.org"
 license="MIT"
 arch="aarch64"
@@ -18,6 +18,8 @@ depends="
 	firmware-qcom-adreno-a530
 	mesa-dri-gallium
 	msm-firmware-loader
+	linux-firmware-ath10k
+	iw
 	soc-qcom-sdm660
 	soc-qcom-sdm660-rproc
 	alsa-utils
@@ -55,6 +57,8 @@ source="
 	78-nitrogen-modem.rules
 	nitrogen-modem-watch
 	nitrogen-modem.initd
+	nitrogen-wifi.initd
+	nitrogen-wifi-setup
 	cheip-airplane
 	nitrogen-ota-guard
 	nitrogen-ota.initd
@@ -100,6 +104,9 @@ package() {
 	install -Dm755 "$srcdir"/cheip-airplane "$pkgdir"/usr/libexec/cheip/cheip-airplane
 	mkdir -p "$pkgdir"/etc/runlevels/default
 	ln -s /etc/init.d/nitrogen-modem "$pkgdir"/etc/runlevels/default/nitrogen-modem
+	install -Dm755 "$srcdir"/nitrogen-wifi.initd "$pkgdir"/etc/init.d/nitrogen-wifi
+	install -Dm755 "$srcdir"/nitrogen-wifi-setup "$pkgdir"/usr/libexec/cheip/nitrogen-wifi-setup
+	ln -s /etc/init.d/nitrogen-wifi "$pkgdir"/etc/runlevels/default/nitrogen-wifi
 	# picks the SIM slot at start; installed with the modem packages but
 	# not switched on by them
 	ln -s /etc/init.d/msm-modem-uim-selection "$pkgdir"/etc/runlevels/default/msm-modem-uim-selection
