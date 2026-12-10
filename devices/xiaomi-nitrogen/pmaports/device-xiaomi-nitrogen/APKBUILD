@@ -4,7 +4,7 @@ maintainer="XerlB <XerlB@users.noreply.github.com>"
 pkgname=device-xiaomi-nitrogen
 pkgdesc="Xiaomi Mi MAX 3"
 pkgver=1
-pkgrel=14
+pkgrel=15
 url="https://postmarketos.org"
 license="MIT"
 arch="aarch64"
@@ -38,6 +38,7 @@ source="
 	61-nitrogen-flash.rules
 	cheip-camera
 	cheip-ir
+	ir-codes.json
 	nitrogen_focus.py
 	nitrogen-camera-setup
 	nitrogen-camera.initd
@@ -78,6 +79,7 @@ package() {
 	install -Dm755 "$srcdir"/cheip-camera "$pkgdir"/usr/libexec/cheip/cheip-camera
 	install -Dm755 "$builddir"/libnitrogenisp.so "$pkgdir"/usr/libexec/cheip/libnitrogenisp.so
 	install -Dm755 "$srcdir"/cheip-ir "$pkgdir"/usr/libexec/cheip/cheip-ir
+	install -Dm644 "$srcdir"/ir-codes.json "$pkgdir"/usr/share/cheip/ir-codes.json
 	install -Dm755 "$srcdir"/nitrogen_focus.py "$pkgdir"/usr/libexec/cheip/nitrogen_focus.py
 	install -Dm755 "$srcdir"/nitrogen-camera-setup "$pkgdir"/usr/libexec/cheip/nitrogen-camera-setup
 	install -Dm755 "$srcdir"/nitrogen-camera.initd "$pkgdir"/etc/init.d/nitrogen-camera

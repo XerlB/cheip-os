@@ -17,7 +17,7 @@ sdm660-mainline kernel plus the patches in `kernel/`.
 | Bluetooth (scan), modem starts | |
 
 **Not tested:** headset microphone, Bluetooth pairing and audio, SIM and
-SMS, SD card, infrared with a TV, autofocus (no clear result).
+SMS, SD card, autofocus (no clear result).
 
 Updates over the air: the official channel has builds for the Lumia only, so
 `nitrogen-ota-guard` takes it out of apk's repository list. A fork whose owner
@@ -159,8 +159,13 @@ keeps and sends the position rounded to about 1 km. Other apps get no location
 
 ## Infrared
 
-The IR blaster is enabled (`/dev/lirc0`). The "Remote" app (helper
-`cheip-ir`) sends power, volume, mute and channel for Samsung, LG, Sony,
-Philips (RC5) and Toshiba TVs. Not checked with a TV yet. Kernel patch 0030 is
-needed: this chip's SPI clock cannot run at the rate the unpatched `ir-spi`
-driver asks for.
+The IR blaster is enabled (`/dev/lirc0`) and works: a TV turned off with it.
+The "Remote" app (helper `cheip-ir`) sends power, volume, mute and channel.
+It has about 100 TV brands (public codes from Flipper-IRDB, CC0, turned into
+`ir-codes.json` by `build/make-ir-codes.py`), an "Other brand" list with every
+code set, your own TVs (protocol, address and codes in hex), and a test screen:
+send each code set, mark it Works or No; the remote then uses the one marked
+Works. Marks and own TVs are kept in `/var/lib/cheip/ir-user.json`.
+`build/test-ir.py` checks the helper and the library on a computer.
+Kernel patch 0030 is needed: this chip's SPI bus runs at 4/5 of the rate the
+`ir-spi` driver asks for, so the driver draws the carrier for the real speed.
