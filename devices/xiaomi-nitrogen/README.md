@@ -47,6 +47,10 @@ Back to Android: flash the MIUI fastboot ROM.
 
 ## Wi-Fi (works with patch 0039)
 
+- Country (radio rules): the world default `00` resets at every restart, so
+  the nitrogen-wifi service runs `iw reg set` with the country of the time zone
+  (zone.tab), or WIRELESS_REGDOM from `/etc/conf.d/wireless-regdom` if set;
+  unknown stays `00` (most careful). Needs the `wireless-regdb` package.
 - Patch 0006 enables the modem and the WCN3990. The modem boots with the
   firmware of the phone's own partitions (packages: soc-qcom-sdm660-rproc,
   msm-firmware-loader, linux-firmware-ath10k).
