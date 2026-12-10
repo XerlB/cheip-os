@@ -818,6 +818,33 @@ fn main() {
         }
         return;
     }
+    // CHEIP_REMOTE: the TV remote, with made-up TVs (no infrared helper here)
+    if std::env::var("CHEIP_REMOTE").is_ok() {
+        let r = ui.global::<cheip_shell::Remote>();
+        let names = |v: &[&str]| slint::ModelRc::new(slint::VecModel::from(v.iter().map(|s| slint::SharedString::from(*s)).collect::<Vec<_>>()));
+        r.set_brands(names(&["Samsung", "LG", "Sony"]));
+        r.set_brand_name("Samsung".into());
+        r.set_sets(names(&["Code set 1", "Code set 2", "Code set 3"]));
+        r.set_marks(names(&["", "ok", "bad"]));
+        open("remote");
+        ctx.advance(900);
+        ctx.shot("remote");
+        r.set_testing(true);
+        ctx.advance(600);
+        ctx.shot("remote-test");
+        r.set_testing(false);
+        r.set_adding(true);
+        ctx.advance(600);
+        ctx.shot("remote-add");
+        r.set_adding(false);
+        r.set_picking(true);
+        ctx.advance(600);
+        ctx.shot("remote-pick");
+        r.set_picking(false);
+        shell.invoke_close_app();
+        ctx.advance(600);
+        return;
+    }
     // CHEIP_APPS: the built-in apps' newer screens (notes checklists, files
     // selection, phone, messages, storage), quickly, for a layout check
     if std::env::var("CHEIP_APPS").is_ok() {
