@@ -49,8 +49,9 @@ jobs:
           # CPU clock (OSM) driver: built in. First this one file with extra warnings, then the whole directory
           make ARCH=arm64 LLVM=1 W=1 -j"$(nproc)" drivers/clk/qcom/clk-cpu-osm-sdm660.o 2>&1 | tail -40
           make ARCH=arm64 LLVM=1 -j"$(nproc)" drivers/clk/qcom/ 2>&1 | tail -15
-          ls -la drivers/clk/qcom/clk-cpu-osm-sdm660.o drivers/clk/qcom/sdm660_cpu_osm.o arch/arm64/boot/dts/qcom/sdm636-xiaomi-nitrogen.dtb
-          strings drivers/clk/qcom/sdm660_cpu_osm.o | grep -E "sdm660_cpu_osm|max_khz" | head
+          ls -la drivers/clk/qcom/clk-cpu-osm-sdm660.o arch/arm64/boot/dts/qcom/sdm636-xiaomi-nitrogen.dtb
+          strings drivers/clk/qcom/clk-cpu-osm-sdm660.o | grep -E "sdm660_cpu_osm|max_khz|clk_cpu_osm" | head
+          echo "--- object files of the directory"; ls drivers/clk/qcom/*osm*
           scripts/dtc/dtc -I dtb -O dts arch/arm64/boot/dts/qcom/sdm636-xiaomi-nitrogen.dtb 2>/dev/null | grep -A12 "clock-controller@179c0000 {" | head -20 || true
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/i2c/busses modules 2>&1 | tail -5
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/media/rc modules 2>&1 | tail -5
