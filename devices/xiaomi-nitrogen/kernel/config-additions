@@ -3,3 +3,5 @@ CONFIG_DRM_PANEL_TIANMA_ILI7807D=m
 CONFIG_I2C_QCOM_CCI=m
 CONFIG_IR_SPI=m
 CONFIG_VIDEO_NITROGEN_SENSOR=m
+# CPU clock (OSM) driver: built in, does nothing unless sdm660_cpu_osm.enable=1 is on the kernel command line
+CONFIG_SDM_CPU_OSM_660=y

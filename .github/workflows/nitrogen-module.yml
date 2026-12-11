@@ -36,6 +36,7 @@ jobs:
           cat ../devices/xiaomi-nitrogen/kernel/config-additions >> .config
           make ARCH=arm64 LLVM=1 olddefconfig
           grep -E "DRM_PANEL_TIANMA|CONFIG_CFI=|MODVERSIONS|LOCALVERSION=" .config
+          echo "--- cpufreq config"; grep -E "CPU_FREQ|CPUFREQ|SDM_CPU_OSM|CONFIG_PM_OPP|COMMON_CLK_QCOM|ENERGY_MODEL|CONFIG_DEBUG_FS=" .config
       - name: Build the modules and the device tree
         working-directory: ksrc
         run: |
@@ -45,6 +46,12 @@ jobs:
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/power/supply modules 2>&1 | tail -20
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/iio/adc modules 2>&1 | tail -20
           make ARCH=arm64 LLVM=1 -j"$(nproc)" qcom/sdm636-xiaomi-nitrogen.dtb 2>&1 | tail -20
+          # CPU clock (OSM) driver: built in, so build the directory with W=1 warnings for this file
+          make ARCH=arm64 LLVM=1 W=1 -j"$(nproc)" drivers/clk/qcom/sdm660_cpu_osm.o 2>&1 | tail -40
+          ls -la drivers/clk/qcom/sdm660_cpu_osm.o arch/arm64/boot/dts/qcom/sdm636-xiaomi-nitrogen.dtb
+          strings drivers/clk/qcom/sdm660_cpu_osm.o | grep -E "sdm660_cpu_osm|max_khz" | head
+          modinfo -F parm drivers/clk/qcom/sdm660_cpu_osm.o 2>/dev/null || true
+          scripts/dtc/dtc -I dtb -O dts arch/arm64/boot/dts/qcom/sdm636-xiaomi-nitrogen.dtb 2>/dev/null | grep -A12 "clock-controller@179c0000 {" | head -20 || true
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/i2c/busses modules 2>&1 | tail -5
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/media/rc modules 2>&1 | tail -5
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/media/platform/qcom/camss modules 2>&1 | tail -5
