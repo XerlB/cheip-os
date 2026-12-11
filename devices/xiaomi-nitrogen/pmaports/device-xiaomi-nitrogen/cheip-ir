@@ -16,7 +16,7 @@
 
 The codes are in /usr/share/cheip/ir-codes.json (public TV codes, see
 devices/xiaomi-nitrogen/build/make-ir-codes.py). Your own TVs and the marks
-are in /var/lib/cheip/ir-user.json.
+are in ~/.local/share/cheip/ir-user.json.
 """
 import fcntl
 import glob
@@ -29,7 +29,9 @@ KEYS = ("power", "volup", "voldown", "mute", "chup", "chdown")
 OTHER = "Other brand (try all)"
 
 DB = os.environ.get("CHEIP_IR_DB", "/usr/share/cheip/ir-codes.json")
-USER = os.environ.get("CHEIP_IR_USER", "/var/lib/cheip/ir-user.json")
+# your own TVs and marks: in the home of whoever runs the helper (the shell's user)
+USER = os.environ.get("CHEIP_IR_USER") or os.path.join(
+    os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "cheip", "ir-user.json")
 TOGGLE = os.environ.get("CHEIP_IR_TOGGLE", "/run/cheip-ir-toggle")
 
 CARRIER = {"nec": 38000, "necext": 38000, "samsung": 38000, "sirc": 40000, "sirc15": 40000,
