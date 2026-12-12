@@ -2,7 +2,7 @@ From: Cheip OS <noreply@example.invalid>
 Subject: [PATCH] arm64: dts: qcom: xiaomi-nitrogen: Add the IPA
 
 What: the IPA node (compatible qcom,ipa-lite-v2.6, driver of patches
-0042-0045) in sdm630.dtsi, disabled by default, and enabled in the nitrogen
+0042-0046) in sdm630.dtsi, disabled by default, and enabled in the nitrogen
 device tree. Other SDM630/636/660 phones are not changed.
 
 Where the values come from:

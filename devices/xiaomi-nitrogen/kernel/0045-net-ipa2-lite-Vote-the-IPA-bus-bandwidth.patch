@@ -4,8 +4,9 @@ Subject: [PATCH] net: ipa2-lite: Vote the bus bandwidth of the IPA like the vend
 What: the driver takes the three interconnect paths of the device tree
 (ipa-mem, ipa-imem, cpu-cfg) and votes 80 MB/s average / 640 MB/s peak for
 the two memory paths and 80 MB/s peak for the register path. Removed again
-when the driver goes away. Probe is deferred (or fails) if the paths are not
-available.
+when the driver goes away. The probe waits (deferral) for the bus providers,
+but if the paths can not be had or voted it only logs a warning and goes on:
+a missing vote must not keep the modem from getting its IPA.
 
 Why: the pull request lists the interconnects in the device tree but never
 uses them. A listed but unused interconnect keeps the buses at the boot
@@ -75,14 +76,14 @@ Test: compiled in the quick loop with W=1. Not run on the phone.
 +
 +	ret = devm_of_icc_bulk_get(dev, IPA_ICC_COUNT, ipa->icc);
 +	if (ret)
-+		return dev_err_probe(dev, ret, "failed to get the IPA interconnects\n");
++		return ret;
 +
 +	for (i = 0; i < IPA_ICC_COUNT; i++) {
 +		ret = icc_set_bw(ipa->icc[i].path, ipa->icc[i].avg_bw, ipa->icc[i].peak_bw);
 +		if (ret) {
 +			while (i--)
 +				icc_set_bw(ipa->icc[i].path, 0, 0);
-+			return dev_err_probe(dev, ret, "failed to vote the IPA interconnects\n");
++			return ret;
 +		}
 +	}
 +
@@ -92,13 +93,18 @@ Test: compiled in the quick loop with W=1. Not run on the phone.
  static void ipa_reset_hw(struct ipa *ipa)
  {
  	iowrite32(1, ipa->mmio + REG_IPA_COMP_SW_RESET_OFST);
-@@ -1144,6 +1186,10 @@
+@@ -1144,6 +1186,15 @@
  	init_waitqueue_head(&ipa->uc_cmd_wq);
  	platform_set_drvdata(pdev, ipa);
  
++	/* A missing bus vote must not keep the modem from getting its IPA:
++	 * only wait for the providers, otherwise go on without the votes.
++	 */
 +	ret = ipa_icc_enable(ipa);
-+	if (ret)
++	if (ret == -EPROBE_DEFER)
 +		return ret;
++	if (ret)
++		dev_warn(dev, "no bus bandwidth votes (%d), going on without\n", ret);
 +
  	ipa->mmio = devm_platform_ioremap_resource(pdev, 0);
  	if (IS_ERR_OR_NULL(ipa->mmio))
