@@ -1,0 +1,27 @@
+name: Mi MAX 3 camera library
+
+# Quick check of the camera's pixel code and a copy for the running phone
+on:
+  workflow_dispatch:
+  push:
+    branches: [port/xiaomi-nitrogen]
+    paths: ["devices/xiaomi-nitrogen/pmaports/device-xiaomi-nitrogen/nitrogen_isp.c", "devices/xiaomi-nitrogen/build/test-isp.py", ".github/workflows/nitrogen-isp.yml"]
+
+jobs:
+  isp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -y -q gcc-aarch64-linux-gnu python3-numpy
+      - name: Test
+        run: |
+          SRC=devices/xiaomi-nitrogen/pmaports/device-xiaomi-nitrogen/nitrogen_isp.c
+          gcc -O2 -Wall -Wextra -shared -fPIC -o host.so $SRC
+          /usr/bin/python3 devices/xiaomi-nitrogen/build/test-isp.py ./host.so
+          mkdir out
+          aarch64-linux-gnu-gcc -O3 -mtune=cortex-a53 -Wall -shared -fPIC -fno-builtin -fno-stack-protector -nostdlib -o out/libnitrogenisp.so $SRC
+          aarch64-linux-gnu-nm -D out/libnitrogenisp.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nitrogen-isp
+          path: out/
