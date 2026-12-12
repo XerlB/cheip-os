@@ -1,7 +1,7 @@
 From: Cheip OS <noreply@example.invalid>
-Subject: [PATCH] clk: qcom: Add the SDM660-family CPU OSM driver (off by default, capped)
+Subject: [PATCH] clk: qcom: Add the SDM660-family CPU OSM driver (on by default, capped)
 
-What: adds the experimental CPU clock/voltage driver for the OSM block of
+What: adds the CPU clock/voltage driver for the OSM block of
 SDM630/636/660 (Kryo 260), with its device tree binding. Source:
 sdm660-mainline/linux pull request 239 (branch 7.2-cpu-osm, head 9c7be88,
 checked again 2026-12-11, author glavakartela / Kulesha Evgeniy). The kernel
@@ -10,13 +10,14 @@ loader left (gold 598 MHz, silver 1378 MHz). This is the only known driver
 that can set them.
 
 Cheip OS changes to the pull request code (all for safety):
- - Parameter sdm660_cpu_osm.enable (default off): probe is refused, so the
-   driver changes nothing unless the kernel command line says
-   sdm660_cpu_osm.enable=1. The object is named sdm660_cpu_osm, so the
-   parameters have that prefix also when built in.
- - Parameters sdm660_cpu_osm.max_khz_silver and .max_khz_gold (default
-   1000000 each): the LUT is cut at this frequency before it is written to the
-   hardware. A built-in hard limit stops values above the top of speed bin 3
+ - Parameter sdm660_cpu_osm.enable (default on; sdm660_cpu_osm.enable=0 on
+   the kernel command line turns the driver off: probe is refused and nothing
+   is written). The object is named sdm660_cpu_osm, so the parameters have
+   that prefix also when built in. Tested on a Mi MAX 3 in 7 steps from
+   300 MHz up to the stock limits, with all cores loaded: 44 C at the top.
+ - Parameters sdm660_cpu_osm.max_khz_silver (default 1612800) and
+   .max_khz_gold (default 1804800): the LUT is cut at this frequency before
+   it is written to the hardware. A built-in hard limit stops values above the top of speed bin 3
    (silver 1612800, gold 1804800 kHz). Rows must rise, else probe fails.
  - The QFPROM speed-bin fuse is never read (reading it hangs this phone).
    The bin comes from the device tree (qcom,fixed-speedbin); a missing table
@@ -297,9 +298,9 @@ index 7d84c2f..4981dd6 100644
 +	depends on ARM64 || COMPILE_TEST
 +	help
 +	  CPU frequency and voltage scaling on SDM660/636/630 (Kryo 260)
-+	  through the OSM block. Experimental: wrong tables in the device
-+	  tree can hang the phone. Does nothing unless the kernel command
-+	  line has sdm660_cpu_osm.enable=1, and then only up to the caps
++	  through the OSM block. Wrong tables in the device tree can hang
++	  the phone. On by default; sdm660_cpu_osm.enable=0 on the kernel
++	  command line turns it off. It stays under the caps
 +	  sdm660_cpu_osm.max_khz_silver and sdm660_cpu_osm.max_khz_gold.
 diff --git a/drivers/clk/qcom/Makefile b/drivers/clk/qcom/Makefile
 index 58f9a5e..9c40780 100644
@@ -372,9 +373,9 @@ index 0000000..ca6da9b
 + * Cheip OS safety switches. The parameters live under "sdm660_cpu_osm." on the
 + * kernel command line, e.g. sdm660_cpu_osm.enable=1.
 + */
-+static bool enable;
++static bool enable = true;
 +module_param(enable, bool, 0444);
-+MODULE_PARM_DESC(enable, "Really program the OSM hardware (default: off, probe is refused)");
++MODULE_PARM_DESC(enable, "Program the OSM hardware (default: on; 0 = refuse probe, change nothing)");
 +
 +static bool force;
 +module_param(force, bool, 0444);
@@ -387,13 +388,13 @@ index 0000000..ca6da9b
 +#define HARD_MAX_KHZ_SILVER	1612800	/* top of speed bin 3 in the stock tree */
 +#define HARD_MAX_KHZ_GOLD	1804800	/* top of speed bin 3 in the stock tree */
 +
-+static unsigned int max_khz_silver = 1000000;
++static unsigned int max_khz_silver = 1612800;
 +module_param(max_khz_silver, uint, 0444);
-+MODULE_PARM_DESC(max_khz_silver, "Highest silver (pwrcl) frequency in kHz (default 1000000)");
++MODULE_PARM_DESC(max_khz_silver, "Highest silver (pwrcl) frequency in kHz (default 1612800)");
 +
-+static unsigned int max_khz_gold = 1000000;
++static unsigned int max_khz_gold = 1804800;
 +module_param(max_khz_gold, uint, 0444);
-+MODULE_PARM_DESC(max_khz_gold, "Highest gold (perfcl) frequency in kHz (default 1000000)");
++MODULE_PARM_DESC(max_khz_gold, "Highest gold (perfcl) frequency in kHz (default 1804800)");
 +
 +#define OSM_TABLE_SIZE			40
 +#define MAX_VIRTUAL_CORNER		(OSM_TABLE_SIZE - 1)
