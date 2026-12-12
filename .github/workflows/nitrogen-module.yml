@@ -61,6 +61,15 @@ jobs:
           cp sound/soc/codecs/snd-soc-tas2557.ko ../out/extra/
           cp drivers/media/platform/qcom/camss/qcom-camss.ko ../out/extra/
           cp drivers/i2c/busses/i2c-qcom-cci.ko drivers/media/rc/ir-spi.ko ../out/extra/
+          # IPA 2.6L driver (patches 0042-0045), extra warnings on. Any warning line fails the step.
+          make ARCH=arm64 LLVM=1 W=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/net/ipa2-lite modules 2>&1 | tee ../ipa-build.log | tail -40
+          # compiler warnings or errors in the driver files (modpost notes about symbols of the unbuilt vmlinux are expected)
+          if grep -E "ipa2-lite/.*(warning|error)" ../ipa-build.log; then echo "IPA build has warnings"; exit 1; fi
+          ls -la drivers/net/ipa2-lite/ipa2-lite.ko
+          modinfo drivers/net/ipa2-lite/ipa2-lite.ko | grep -E "vermagic|name|parm|alias|depends"
+          cp drivers/net/ipa2-lite/ipa2-lite.ko ../out/extra/
+          echo "--- ipa config"; grep -E "QCOM_IPA|QCOM_QMI_HELPERS|CONFIG_QRTR|QCOM_RPROC_COMMON|MODULE_ALLOW_BTF|CONFIG_INTERCONNECT=" .config
+          echo "--- ipa node in the nitrogen dtb"; scripts/dtc/dtc -I dtb -O dts arch/arm64/boot/dts/qcom/sdm636-xiaomi-nitrogen.dtb 2>/dev/null | grep -B1 -A22 "ipa@14780000 {"
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/media/i2c modules 2>&1 | tail -5
           cp drivers/media/i2c/nitrogen-sensor.ko ../out/extra/
           make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/net/wireless/ath/ath10k modules 2>&1 | tail -5
