@@ -1,0 +1,46 @@
+# Based on device-samsung-m0 from postmarketOS pmaports (MIT)
+maintainer="XerlB"
+pkgname=device-samsung-t03g
+pkgdesc="Samsung Galaxy Note II"
+pkgver=1
+pkgrel=0
+url="https://postmarketos.org"
+license="MIT"
+arch="armv7"
+options="!check !archcheck"
+depends="
+	alsa-ucm-conf
+	firmware-samsung-midas-bluetooth
+	firmware-samsung-midas-wifi
+	linux-firmware-s5p-mfc
+	linux-postmarketos-exynos4
+	mkbootimg
+	postmarketos-base
+	soc-samsung-exynos4412-cameraflash
+	"
+makedepends="devicepkg-dev"
+source="
+	deviceinfo
+	ucm/Midas.conf
+	ucm/HiFi.conf
+	modules-load.conf
+	"
+
+build() {
+	devicepkg_build $startdir $pkgname
+}
+
+package() {
+	devicepkg_package $startdir $pkgname
+
+	_midas_audio_dir="$pkgdir/usr/share/alsa/ucm2/conf.d/Midas"
+	install -Dm644 "$srcdir"/Midas.conf -t "$_midas_audio_dir"
+	install -Dm644 "$srcdir"/HiFi.conf -t "$_midas_audio_dir"
+}
+
+sha512sums="
+SKIP  deviceinfo
+SKIP  Midas.conf
+SKIP  HiFi.conf
+SKIP  modules-load.conf
+"

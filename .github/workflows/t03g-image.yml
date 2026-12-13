@@ -1,0 +1,96 @@
+name: Note 2 image
+
+# Builds plain postmarketOS for the Samsung Galaxy Note II (GT-N7100,
+# samsung-t03g): the exynos4 mainline kernel with the S6EVR02 device tree, a
+# boot.img for the BOOT partition (Heimdall) and a system image for a microSD
+# card. Nothing here contains Samsung files: the Wi-Fi/Bluetooth firmware is
+# fetched by postmarketOS at build time from its public sources.
+# Output: artifact "t03g-image".
+on:
+  workflow_dispatch:
+  push:
+    branches: [port/samsung-t03g]
+    paths:
+      - "devices/samsung-t03g/**"
+      - ".github/workflows/t03g-image.yml"
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: pmbootstrap
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git openssl python3 kpartx xz-utils
+          git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git "$HOME/pmbootstrap"
+          mkdir -p "$HOME/.local/bin"
+          ln -s "$HOME/pmbootstrap/pmbootstrap.py" "$HOME/.local/bin/pmbootstrap"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo modprobe loop || true
+
+      - name: Configure
+        run: |
+          yes "" | pmbootstrap init || true
+          pmbootstrap config ui none
+          pmbootstrap config user pmos
+          echo "WORK=$(pmbootstrap config work)" >> "$GITHUB_ENV"
+          echo "APORTS=$(pmbootstrap config aports)" >> "$GITHUB_ENV"
+
+      - name: Our device package
+        run: |
+          # an old downstream entry with the same name sits in "archived"
+          rm -rf "$APORTS/device/archived/device-samsung-t03g"
+          rm -rf "$APORTS/device/testing/device-samsung-t03g"
+          cp -r devices/samsung-t03g/device-samsung-t03g "$APORTS/device/testing/"
+          pmbootstrap config device samsung-t03g || { tail -n 40 "$WORK/log.txt"; exit 1; }
+          pmbootstrap checksum device-samsung-t03g
+          grep -E 'deviceinfo_(dtb|kernel_cmdline)' "$APORTS/device/testing/device-samsung-t03g/deviceinfo"
+          echo "kernel: $(sed -n 's/^pkgver=//p' "$APORTS/device/community/linux-postmarketos-exynos4/APKBUILD" | head -1)"
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.WORK }}/cache_ccache_armv7
+          key: ccache-t03g-${{ github.run_id }}
+          restore-keys: ccache-t03g-
+
+      - name: Build kernel and device package
+        run: |
+          pmbootstrap -y build --arch armv7 linux-postmarketos-exynos4 device-samsung-t03g || { tail -n 80 "$WORK/log.txt"; exit 1; }
+
+      - name: Image
+        run: |
+          pmbootstrap -y install --zap --password pmos || { tail -n 80 "$WORK/log.txt"; exit 1; }
+          mkdir -p out
+          pmbootstrap export out
+          ls -laL out
+
+      - name: The boot image must fit the BOOT partition (8 MiB)
+        run: |
+          S=$(stat -L -c %s out/boot.img)
+          echo "boot.img: $S bytes (limit 8388608)"
+          test "$S" -le 8388608
+
+      - name: Pack
+        run: |
+          cd out
+          for f in *.img; do [ -L "$f" ] && cp -L "$f" "$f.real" && mv -f "$f.real" "$f"; done
+          xz -T0 -3 samsung-t03g.img
+          sha256sum boot.img samsung-t03g.img.xz | tee SHA256
+          ls -la
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: t03g-image
+          path: |
+            out/boot.img
+            out/samsung-t03g.img.xz
+            out/SHA256
+          if-no-files-found: error
+
+      - name: Log on failure
+        if: failure()
+        run: tail -n 200 "$WORK/log.txt" || true

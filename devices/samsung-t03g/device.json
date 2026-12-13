@@ -1,0 +1,25 @@
+{
+  "name": "Samsung Galaxy Note II (GT-N7100)",
+  "codename": "samsung-t03g",
+  "arch": "armv7",
+  "pmos_device": "samsung-t03g",
+  "status": "port",
+  "maintainer": "XerlB",
+  "works": [],
+  "missing": [
+    "display",
+    "touch",
+    "usb",
+    "battery",
+    "wifi",
+    "gpu",
+    "sensors",
+    "bluetooth",
+    "modem",
+    "audio",
+    "camera",
+    "suspend"
+  ],
+  "install": "sd",
+  "notes": "Exynos 4412 (4x Cortex-A9), 2 GB RAM, Mali-400, 720x1280 Super AMOLED (S6EVR02 panel on the phone used for the port). Samsung S-Boot: Download mode and Heimdall, no fastboot. The kernel image goes to the BOOT partition (8 MB), the system runs from a microSD card. Kernel: postmarketOS linux-postmarketos-exynos4 (exynos4-mainline). First build, not tried on the phone yet."
+}
