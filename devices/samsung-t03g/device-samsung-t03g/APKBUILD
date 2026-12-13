@@ -1,5 +1,5 @@
 # Based on device-samsung-m0 from postmarketOS pmaports (MIT)
-maintainer="XerlB"
+maintainer="XerlB <xerlb@users.noreply.github.com>"
 pkgname=device-samsung-t03g
 pkgdesc="Samsung Galaxy Note II"
 pkgver=1
