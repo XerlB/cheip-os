@@ -8,7 +8,7 @@
 # registered (no voice-over-LTE here) and then it stays "searching" (on a
 # network that refuses it) until the radio is restarted. Switching the radio
 # off and on registers it again within ~10 s and needs no PIN. So: searching
-# for 45 s in a row (3 checks) -> one radio off/on, at most once a minute.
+# for 15 s in a row (3 checks, 5 s apart) -> one radio off/on, at most every 40 s.
 FLAG=/var/lib/cheip/airplane
 last=
 bad=0
@@ -41,7 +41,7 @@ while true; do
 		sleep 4
 		mmcli -m any --set-power-state-on >/dev/null 2>&1
 		bad=0
-		cooldown=4
+		cooldown=8
 	fi
-	sleep 15
+	sleep 5
 done
