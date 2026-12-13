@@ -66,8 +66,6 @@ jobs:
     needs: shell
     runs-on: ubuntu-24.04
     timeout-minutes: 300
-    env:
-      CHEIP_APK_KEY: ${{ secrets.CHEIP_APK_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -100,21 +98,6 @@ jobs:
           pmbootstrap config hostname cheip-os
           echo "WORK=$(pmbootstrap config work)" >> "$GITHUB_ENV"
           echo "APORTS=$(pmbootstrap config aports)" >> "$GITHUB_ENV"
-
-      - name: Signing key, a throwaway one for this test build
-        run: |
-          mkdir -p "$WORK/config_abuild" "$WORK/config_apk_keys"
-          if [ -z "$CHEIP_APK_KEY" ]; then
-            openssl genrsa -out /tmp/tmp.rsa 2048
-            openssl rsa -in /tmp/tmp.rsa -pubout -out keys/cheip-os.rsa.pub
-            CHEIP_APK_KEY="$(cat /tmp/tmp.rsa)"
-          fi
-          printf '%s\n' "$CHEIP_APK_KEY" > "$WORK/config_abuild/cheip-os.rsa"
-          cp keys/cheip-os.rsa.pub "$WORK/config_abuild/cheip-os.rsa.pub"
-          cp keys/cheip-os.rsa.pub "$WORK/config_apk_keys/cheip-os.rsa.pub"
-          echo 'PACKAGER_PRIVKEY="/home/pmos/.abuild/cheip-os.rsa"' > "$WORK/config_abuild/abuild.conf"
-          chmod 600 "$WORK/config_abuild/cheip-os.rsa"
-          sudo chown -R 12345:12345 "$WORK/config_abuild"
 
       - name: Packages
         run: |
