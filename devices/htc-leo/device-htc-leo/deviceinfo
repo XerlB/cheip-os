@@ -1,0 +1,22 @@
+# Reference: <https://postmarketos.org/deviceinfo>
+# HTC HD2 (htc-leo), mainline-based kernel booted by the EDK2 UEFI.
+# The old downstream package is in pmaports device/archived.
+
+deviceinfo_format_version="0"
+deviceinfo_name="HTC HD2"
+deviceinfo_manufacturer="HTC"
+deviceinfo_codename="htc-leo"
+deviceinfo_year="2009"
+deviceinfo_arch="armv7"
+deviceinfo_chassis="handset"
+
+# Device related
+deviceinfo_drm="true"
+deviceinfo_external_storage="true"
+deviceinfo_screen_width="480"
+deviceinfo_screen_height="800"
+
+# Boot: systemd-boot from a FAT32 ESP on the microSD card. The UEFI only
+# carries a minimal device tree, the full one comes from the loader entry
+deviceinfo_dtb="qcom/qcom-qsd8250-htc-leo"
+deviceinfo_boot_filesystem="fat32"

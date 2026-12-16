@@ -1,0 +1,69 @@
+# Mainline-based kernel of the HTC Leo Revival Project for the QSD8250
+maintainer="XerlB <xerlb@users.noreply.github.com>"
+_flavor="htc-leo"
+pkgname=linux-htc-leo
+pkgver=7.1.6
+pkgrel=0
+_commit="17e4827584ce3ac494bc6823b8351aed13d905e9"
+pkgdesc="HTC HD2 mainline-based kernel (Cheip OS HD2 port)"
+url="https://github.com/HTC-Leo-Revival-Project/linux"
+arch="armv7"
+_carch="arm"
+license="GPL-2.0-only"
+options="
+	!check
+	!strip
+	!tracedeps
+	pmb:cross-native
+	"
+makedepends="
+	bison
+	elfutils-dev
+	findutils
+	flex
+	linux-headers
+	openssl-dev
+	perl
+	postmarketos-installkernel
+	python3
+	xz
+	zstd
+	"
+_config="config-$_flavor.$arch"
+
+# config: the tree's qsd8250_defconfig + config-additions, see ../README.md
+source="
+	$pkgname-$_commit.tar.gz::https://github.com/HTC-Leo-Revival-Project/linux/archive/$_commit.tar.gz
+	$_config
+	"
+builddir="$srcdir/linux-$_commit"
+
+prepare() {
+	default_prepare
+	cp "$srcdir/$_config" .config
+}
+
+build() {
+	unset LDFLAGS
+	make ARCH="$_carch" CC="${CC:-gcc}" \
+		KBUILD_BUILD_VERSION="$((pkgrel + 1 ))-$_flavor"
+}
+
+package() {
+	mkdir -p "$pkgdir"/boot
+	make zinstall modules_install dtbs_install \
+		ARCH="$_carch" \
+		INSTALL_PATH="$pkgdir"/boot/ \
+		INSTALL_MOD_PATH="$pkgdir"/usr \
+		INSTALL_MOD_STRIP=1 \
+		INSTALL_DTBS_PATH="$pkgdir"/boot/dtbs
+	rm -f "$pkgdir"/usr/lib/modules/*/build "$pkgdir"/usr/lib/modules/*/source
+
+	install -D "$builddir"/include/config/kernel.release \
+		"$pkgdir"/usr/share/kernel/"$_flavor"/kernel.release
+}
+
+sha512sums="
+f9f742422ee42e1a0f0c96958274b18fa7937c50bd32ba7fdde8cefcce3da143039af649b656283cc939a193cc1295d41e2e286d1967a308ffc788ee66539cc6  linux-htc-leo-17e4827584ce3ac494bc6823b8351aed13d905e9.tar.gz
+54caca0c387d2273c9d9c3da06839745b26038eeb87be427213bdde537f4b95974e26323a84b127a23d435ce90dd3cd7ac21ed6f19f83dc217745b5319345c49  config-htc-leo.armv7
+"

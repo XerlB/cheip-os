@@ -1,0 +1,25 @@
+{
+  "name": "HTC HD2",
+  "codename": "htc-leo",
+  "arch": "armv7",
+  "pmos_device": "htc-leo",
+  "status": "port",
+  "maintainer": "XerlB",
+  "works": [],
+  "missing": [
+    "display",
+    "touch",
+    "usb",
+    "battery",
+    "wifi",
+    "gpu",
+    "sensors",
+    "bluetooth",
+    "modem",
+    "audio",
+    "camera",
+    "suspend"
+  ],
+  "install": "sd",
+  "notes": "Snapdragon S1 QSD8250 (1x Scorpion, ARMv7), 448 MB RAM (576 MB on the T-Mobile US model), Adreno 200, 480x800. Boot: cLK or HSPL, then EDK2 UEFI, then systemd-boot on the microSD card; NAND holds no part of the system. Kernel: HTC-Leo-Revival-Project/linux (7.1.6). No display driver: Cheip draws in software on the framebuffer of the UEFI (simpledrm). No touch, Wi-Fi or battery driver yet. Below the 1 GB of RAM that Cheip OS asks for. Nothing tried on the phone yet."
+}

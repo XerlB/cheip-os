@@ -1,0 +1,32 @@
+maintainer="XerlB <xerlb@users.noreply.github.com>"
+pkgname=device-htc-leo
+pkgdesc="HTC HD2"
+pkgver=5
+pkgrel=0
+url="https://postmarketos.org"
+license="MIT"
+arch="armv7"
+options="!check !archcheck"
+depends="
+	linux-htc-leo
+	postmarketos-base
+	systemd-boot
+	"
+makedepends="devicepkg-dev"
+source="
+	deviceinfo
+	kernel-cmdline.conf
+	"
+
+build() {
+	devicepkg_build $startdir $pkgname
+}
+
+package() {
+	devicepkg_package $startdir $pkgname
+}
+
+sha512sums="
+6991f5e623d88c53837a4828ed045ef95e8c3cf77d35eb1e0c208f9a4009f98e8e1dd8235086a802509ffb8d08471b7917c9a01575995109dd95e0d198c3fdc0  deviceinfo
+f73a83f1d4f85268b71220e78d588ec3c08897ee79c3c87afde8f9a4d035c585afc62c0605d71325e07aef7d24f027f715c935acacf3d8ca956e1828651defc2  kernel-cmdline.conf
+"
