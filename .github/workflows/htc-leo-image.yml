@@ -52,6 +52,37 @@ jobs:
             "$APORTS/device/testing/linux-htc-leo/"
           pmbootstrap config device htc-leo || { tail -n 40 "$WORK/log.txt"; exit 1; }
 
+      - name: Kernel source, from the cache
+        id: src
+        uses: actions/cache/restore@v4
+        with:
+          path: kernel-src
+          key: htc-leo-src-${{ hashFiles('devices/htc-leo/kernel/APKBUILD') }}
+
+      - name: Kernel source, downloaded
+        if: steps.src.outputs.cache-hit != 'true'
+        run: |
+          # GitHub often answers 429 to abuild's single try: retry here
+          C="$(sed -n 's/^_commit="\(.*\)"/\1/p' devices/htc-leo/kernel/APKBUILD)"
+          mkdir -p kernel-src
+          curl -fsSL --retry 10 --retry-delay 60 --retry-all-errors \
+            -o "kernel-src/linux-htc-leo-$C.tar.gz" \
+            "https://github.com/HTC-Leo-Revival-Project/linux/archive/$C.tar.gz"
+
+      - name: Keep the kernel source for the next run
+        if: steps.src.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: kernel-src
+          key: htc-leo-src-${{ hashFiles('devices/htc-leo/kernel/APKBUILD') }}
+
+      - name: Kernel source, where abuild looks for it
+        run: |
+          # abuild checks it against the sha512 of the APKBUILD
+          sudo mkdir -p "$WORK/cache_distfiles"
+          sudo cp kernel-src/* "$WORK/cache_distfiles/"
+          sudo chown -R 12345:12345 "$WORK/cache_distfiles"
+
       - name: Cache ccache
         uses: actions/cache@v4
         with:
