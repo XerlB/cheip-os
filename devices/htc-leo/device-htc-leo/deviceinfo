@@ -18,5 +18,6 @@ deviceinfo_screen_height="800"
 
 # Boot: systemd-boot from a FAT32 ESP on the microSD card. The UEFI only
 # carries a minimal device tree, the full one comes from the loader entry
-deviceinfo_dtb="qcom/qcom-qsd8250-htc-leo"
+# 32-bit ARM kernels install their device trees without the vendor folder
+deviceinfo_dtb="qcom-qsd8250-htc-leo"
 deviceinfo_boot_filesystem="fat32"

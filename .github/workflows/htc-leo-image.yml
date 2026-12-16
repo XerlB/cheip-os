@@ -84,7 +84,7 @@ jobs:
           sudo chown -R 12345:12345 "$WORK/cache_distfiles"
 
       - name: Cache ccache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ env.WORK }}/cache_ccache_armv7
           key: ccache-htc-leo-${{ github.run_id }}
@@ -93,6 +93,13 @@ jobs:
       - name: Build kernel and device package
         run: |
           pmbootstrap -y build --arch armv7 linux-htc-leo device-htc-leo || { tail -n 80 "$WORK/log.txt"; exit 1; }
+
+      # saved even when a later step fails: the kernel takes 20 minutes
+      - name: Keep ccache
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.WORK }}/cache_ccache_armv7
+          key: ccache-htc-leo-${{ github.run_id }}
 
       - name: Image
         run: |
