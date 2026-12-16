@@ -74,17 +74,26 @@ starts `\EFI\BOOT\BOOTARM.EFI` from the card by default.
 The interface is drawn by the CPU: with no `/dev/dri/renderD128` the Cheip
 session picks `linuxkms-software` by itself.
 
+## The phone used for the port
+
+Read from the bootloader screen (hold Volume Down while powering on):
+
+```
+PB81100  HX-BC
+SPL-2.08.HSPL 8G  XE
+CotullaHSPL  0x50
+```
+
+`T8585` (448 MB), per issue #18. HSPL is already there, so custom images
+can be flashed. In this mode the PC sees it as USB `0bb4:00ce`. The screen
+does not say whether cLK or MAGLDR is installed.
+
 ## Before touching the phone
 
 To find out, and write down here:
 
-1. Model on the label under the battery (`T8585` Europe, `T9193` T-Mobile
-   US) and RAM.
-2. What is on it now: the text on the bootloader screen (hold Volume Down
-   while powering on): SPL or HSPL version, and whether cLK or MAGLDR is
-   installed. What system it starts.
-3. A backup of what it runs today, kept on the PC (NAND backup from the
-   current recovery, plus the SD card).
+1. What the phone starts today, and whether cLK or MAGLDR is installed.
+2. A backup of what it runs today, kept on the PC.
 
 Do **not** flash radio or SPL for this port, and ask before any write to
 NAND. A bad SPL flash is the one mistake that cannot be undone over USB.
