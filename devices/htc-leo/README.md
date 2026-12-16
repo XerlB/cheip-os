@@ -3,7 +3,8 @@
 Snapdragon S1 QSD8250 (one Scorpion core, ARMv7, 1 GHz), 448 MB of RAM
 (576 MB on the T-Mobile US model), Adreno 200, 4.3" 480x800, microSD.
 
-**Work in progress: nothing has been tried on the phone yet.**
+**Work in progress: the plain postmarketOS image builds, nothing has been
+tried on the phone yet.**
 
 ## Where it stands
 
@@ -69,7 +70,10 @@ starts `\EFI\BOOT\BOOTARM.EFI` from the card by default.
 - `APKBUILD` + `files/`: `cheip-device-htc-leo` (interface scale for a 480
   pixel wide screen).
 - `.github/workflows/htc-leo-image.yml` (fork only, not part of a pull
-  request): builds plain postmarketOS, artifact `htc-leo-image`.
+  request): builds plain postmarketOS, artifact `htc-leo-image`: a GPT
+  card image with `EFI/BOOT/BOOTARM.EFI` (systemd-boot), the kernel and the
+  device tree on the first partition. For the first boots, remove `quiet`
+  from `loader/entries/pmos.conf` on the card to see the messages.
 
 The interface is drawn by the CPU: with no `/dev/dri/renderD128` the Cheip
 session picks `linuxkms-software` by itself.
