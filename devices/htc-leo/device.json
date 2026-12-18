@@ -5,11 +5,17 @@
   "pmos_device": "htc-leo",
   "status": "port",
   "maintainer": "XerlB",
-  "works": [],
-  "missing": [
-    "display",
-    "touch",
+  "works": [
+    "boot",
+    "sd",
     "usb",
+    "keys",
+    "leds",
+    "framebuffer"
+  ],
+  "missing": [
+    "display driver",
+    "touch",
     "battery",
     "wifi",
     "gpu",
@@ -18,8 +24,9 @@
     "modem",
     "audio",
     "camera",
-    "suspend"
+    "suspend",
+    "vibrator (untested)"
   ],
   "install": "sd",
-  "notes": "Snapdragon S1 QSD8250 (1x Scorpion, ARMv7), 448 MB RAM (576 MB on the T-Mobile US model), Adreno 200, 480x800. Boot: cLK or HSPL, then EDK2 UEFI, then systemd-boot on the microSD card; NAND holds no part of the system. Kernel: HTC-Leo-Revival-Project/linux (7.1.6). No display driver: Cheip draws in software on the framebuffer of the UEFI (simpledrm). No touch, Wi-Fi or battery driver yet. Below the 1 GB of RAM that Cheip OS asks for. Nothing tried on the phone yet."
+  "notes": "Snapdragon S1 QSD8250 (1x Scorpion, ARMv7), about 452 MB of RAM seen by Linux (UEFI reports 488 MB), Adreno 200, 480x800. Boot: HSPL, then EDK2 UEFI (HtcHd2Pkg alpha, flashed in place of MAGLDR), then systemd-boot on the microSD card; NAND holds no part of the system. Kernel: HTC-Leo-Revival-Project/linux branch winceclocks (7.1.6) plus two patches. Tried on a real phone (December 2026): kernel and postmarketOS initramfs start, microSD, USB network (telnet 172.16.42.1 from the debug shell), power/volume/call/home/back/windows keys, framebuffer, flash LED and key backlight work. No display driver: Cheip draws in software on the framebuffer of the UEFI (simpledrm). No touch, Wi-Fi or battery driver yet. Below the 1 GB of RAM that Cheip OS asks for."
 }

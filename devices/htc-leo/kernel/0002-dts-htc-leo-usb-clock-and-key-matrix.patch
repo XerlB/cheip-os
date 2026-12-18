@@ -1,0 +1,113 @@
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -34,37 +34,67 @@
+ 				};
+ 
+ 		matrix_keys {
+-			status = "disabled";
++			status = "okay";
+ 			compatible = "htc,qsd8250-matrix-keys";
+ 
+ 			poll-interval = <20>;
+ 
+-			row-gpios = <&gpio 31 GPIO_ACTIVE_HIGH>,
+-		    			<&gpio 32 GPIO_ACTIVE_HIGH>,
+-		    			<&gpio 33 GPIO_ACTIVE_HIGH>;
+-
+-			col-gpios = <&gpio 41 GPIO_ACTIVE_HIGH>,
+-		    			<&gpio 42 GPIO_ACTIVE_HIGH>;
++			/* rows are driven, columns are read (order from cLK htcleo keypad.c) */
++			row-gpios = <&gpio 33 GPIO_ACTIVE_HIGH>,
++				    <&gpio 32 GPIO_ACTIVE_HIGH>,
++				    <&gpio 31 GPIO_ACTIVE_HIGH>;
++
++			col-gpios = <&gpio 42 GPIO_ACTIVE_HIGH>,
++				    <&gpio 41 GPIO_ACTIVE_HIGH>,
++				    <&gpio 40 GPIO_ACTIVE_HIGH>;
+ 
+ 			keymap {
+-				enter {
++				volume-up {
++					row = <0>;
++					col = <0>;
++					linux,code = <KEY_VOLUMEUP>;
++					active-low;
++				};
++
++				volume-down {
++					row = <0>;
++					col = <1>;
++					linux,code = <KEY_VOLUMEDOWN>;
++					active-low;
++				};
++
++				windows {
+ 					row = <1>;
+ 					col = <0>;
+-					linux,code = <KEY_ENTER>;
++					linux,code = <KEY_MENU>;
+ 					active-low;
+ 				};
+ 
+-				volume-up {
+-					row = <2>;
++				dial {
++					row = <1>;
+ 					col = <1>;
+-					linux,code = <KEY_VOLUMEUP>;
++					linux,code = <KEY_PHONE>;
+ 					active-low;
+ 				};
+ 
+-				volume-down {
++				hangup {
++					row = <1>;
++					col = <2>;
++					linux,code = <KEY_HANGUP_PHONE>;
++					active-low;
++				};
++
++				back {
+ 					row = <2>;
+ 					col = <0>;
+-					linux,code = <KEY_VOLUMEDOWN>;
++					linux,code = <KEY_BACK>;
++					active-low;
++				};
++
++				home {
++					row = <2>;
++					col = <1>;
++					linux,code = <KEY_HOME>;
+ 					active-low;
+ 				};
+ 			};
+@@ -149,7 +179,7 @@
+ 
+ 	&qsd8250_clk {
+ 		status = "okay";
+-    	qcom,clk-ids = <9 67 16 36 37 52 78 80>; // 0 1 2 3 4 5 6 7
++    	qcom,clk-ids = <9 67 16 36 37 52 78 80 53>; // 0 1 2 3 4 5 6 7 8
+ 	};
+ 
+     &i2c0 {
+@@ -169,14 +199,16 @@
+ };
+ 
+ &usb1 {
++	qcom,force-session-valid;
+ 	clocks = <&qsd8250_clk 3>,
+-		 <&qsd8250_clk 4>;
+-	clock-names = "core", "iface";
++		 <&qsd8250_clk 4>,
++		 <&qsd8250_clk 5>;
++	clock-names = "core", "iface", "fs";
+ 
+ 	ulpi {
+ 
+ 		usb1_phy: phy@0 {
+-			clocks = <&qsd8250_clk 5>,
++			clocks = <&qsd8250_clk 8>,
+ 			         <&sleep_clk>;
+ 			clock-names = "ref", "sleep";
+ 

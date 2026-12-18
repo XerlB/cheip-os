@@ -3,8 +3,10 @@ maintainer="XerlB <xerlb@users.noreply.github.com>"
 _flavor="htc-leo"
 pkgname=linux-htc-leo
 pkgver=7.1.6
-pkgrel=0
-_commit="17e4827584ce3ac494bc6823b8351aed13d905e9"
+pkgrel=1
+# branch winceclocks: clocks through PCOM_CLK_REGIME_SEC_* (the modem of this phone
+# refuses PCOM_CLKCTL_RPC_ENABLE), 7 commits after 17e4827
+_commit="1bf29457e869449cdf1aa111d6f1100259881cc3"
 pkgdesc="HTC HD2 mainline-based kernel (Cheip OS HD2 port)"
 url="https://github.com/HTC-Leo-Revival-Project/linux"
 arch="armv7"
@@ -35,6 +37,8 @@ _config="config-$_flavor.$arch"
 source="
 	$pkgname-$_commit.tar.gz::https://github.com/HTC-Leo-Revival-Project/linux/archive/$_commit.tar.gz
 	$_config
+	0001-usb-chipidea-msm-qsd8250-force-session-valid.patch
+	0002-dts-htc-leo-usb-clock-and-key-matrix.patch
 	"
 builddir="$srcdir/linux-$_commit"
 
@@ -64,6 +68,8 @@ package() {
 }
 
 sha512sums="
-f9f742422ee42e1a0f0c96958274b18fa7937c50bd32ba7fdde8cefcce3da143039af649b656283cc939a193cc1295d41e2e286d1967a308ffc788ee66539cc6  linux-htc-leo-17e4827584ce3ac494bc6823b8351aed13d905e9.tar.gz
-54caca0c387d2273c9d9c3da06839745b26038eeb87be427213bdde537f4b95974e26323a84b127a23d435ce90dd3cd7ac21ed6f19f83dc217745b5319345c49  config-htc-leo.armv7
+9eca506489b104b6a97a7168ad6cc6ff2e92fe1030537ae87f50ff016725b91cba4e68a19d5e3c070a070ab0c97057bfd30c24d827a959cbd84a9fe8059a8e39  linux-htc-leo-1bf29457e869449cdf1aa111d6f1100259881cc3.tar.gz
+2a4571ba4bf540a75a7167d6177701a076160791961e8e8f0a9549691910fcc4dfe0e65a46c305782b600228aed48b42e3e27918b2750273c2943d943caf16d8  config-htc-leo.armv7
+f842ec47180d59943503704c837f013f43c4d83430331bc308ed88e5a9df0e9f870574e1728d7b0ac7635dfbd6889d80274e9cd9a6288994cfa8f9a0caf5a7f2  0001-usb-chipidea-msm-qsd8250-force-session-valid.patch
+d664d94aa871c0e7792d1d61d79f094b37801b36047172cd22abe450ff549d7f8e1cd477c6544ad848e906a7fd0487ad635d4d62ddeafbc2720728ffe18f36ac  0002-dts-htc-leo-usb-clock-and-key-matrix.patch
 "

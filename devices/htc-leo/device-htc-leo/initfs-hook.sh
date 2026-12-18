@@ -15,6 +15,8 @@
 		mount -t vfat -o rw "$dev" /tmp/espdbg 2>/dev/null || continue
 		mkdir -p /tmp/espdbg/dbg
 		o=/tmp/espdbg/dbg
+		dmesg >"$o/dmesg.txt" 2>&1
+		sync
 		{
 			echo "saved after ${wait}s sleep, uptime: $(cat /proc/uptime)"
 			echo "== cmdline"; cat /proc/cmdline
@@ -24,6 +26,16 @@
 			echo "== udc / ulpi / chipidea"
 			ls -l /sys/class/udc /sys/bus/ulpi/devices 2>&1
 			ls -l /sys/bus/platform/drivers/ci_hdrc_msm 2>&1
+			echo "== chipidea debugfs"
+			for f in role device registers otg; do
+				echo "-- ci_hdrc.0/$f"; cat /sys/kernel/debug/ci_hdrc.0/$f 2>&1 | head -n 60
+			done
+						echo "-- udc"
+			for f in /sys/class/udc/*/*; do [ -f "$f" ] && echo "${f##*/}: $(cat "$f" 2>&1 | head -n 1)"; done
+			cat /sys/kernel/config/usb_gadget/g1/UDC 2>&1
+			echo "-- usb0"; cat /sys/class/net/usb0/operstate /sys/class/net/usb0/carrier 2>&1
+			echo "-- regulators"
+			for r in /sys/class/regulator/*; do echo "${r##*/} $(cat $r/name 2>&1) state=$(cat $r/state 2>&1) uV=$(cat $r/microvolts 2>&1)"; done
 			echo "== platform devices and their driver"
 			for d in /sys/bus/platform/devices/*; do
 				echo "${d##*/} -> $(readlink "$d/driver" 2>/dev/null)"
@@ -65,12 +77,19 @@
 		echo "== DEFERRED"
 		mount -t debugfs none /sys/kernel/debug 2>/dev/null
 		cat /sys/kernel/debug/devices_deferred 2>&1
+		echo "== PSTORE"
+		mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+		ls /sys/fs/pstore 2>&1 | head -n 5
+		echo "== DBG (usb regs)"
+		dmesg | grep "DBG usbcmd" | sed "s/.*DBG //" | tail -n 5
+		echo "== PCOM"
+		dmesg | grep -E 'proc_comm|pcom' | grep -v 'Registering clock' | head -n 15
 		echo "== USB"
-		dmesg | grep -iE 'ci_hdrc|chipidea|ulpi|usb-hs|usb_hs|pcom|udc|gadget|usb' | head -n 60
+		dmesg | grep -iE 'ci_hdrc|chipidea|ulpi|usb-hs|usb_hs|pcom|proc_comm|udc|gadget|usb|msm_hsusb' | grep -viE 'Registering clock|Failed to disable clock|registered new|Kernel command line|dyndbg' | head -n 40
 		echo "== SD/MMC"
-		dmesg | grep -iE 'mmc|mmci|sdcc|adm|dml|amba' | head -n 40
+		dmesg | grep -iE 'mmc|mmci|sdcc|adm|dml|amba' | grep -viE 'Kernel command line|dyndbg' | head -n 20
 		echo "== ERRORS"
-		dmesg | grep -iE 'fail|error|unable|cannot|can.t|warn|oops|timeout|defer' | head -n 60
+		dmesg | grep -iE 'fail|error|unable|cannot|can.t|warn|oops|timeout|defer' | grep -viE 'Failed to disable clock|Kernel command line|dyndbg|regulatory' | head -n 40
 	} 2>&1 | sed 's/^\[ *\([0-9]*\)\.[0-9]*\] /\1 /' | fold -s -w "$cols" >/tmp/pg/all
 	total=$(wc -l </tmp/pg/all)
 	pages=$(( (total + rows - 1) / rows ))
