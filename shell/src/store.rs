@@ -194,6 +194,19 @@ impl Data {
         d.prefs.insert("w_hero".into(), "1".into());
         // no small widgets yet (without the key the old memory and battery ones came back)
         d.prefs.insert("widgets".into(), String::new());
+        // A device can ship its own first-start settings, one key=value per
+        // line (e.g. noanim=1 for a phone that draws on the CPU)
+        if let Ok(text) = fs::read_to_string("/var/lib/cheip/prefs.default") {
+            for line in text.lines() {
+                let line = line.trim();
+                if line.starts_with('#') {
+                    continue;
+                }
+                if let Some((k, v)) = line.split_once('=') {
+                    d.prefs.insert(k.trim().to_string(), v.trim().to_string());
+                }
+            }
+        }
         d
     }
 }

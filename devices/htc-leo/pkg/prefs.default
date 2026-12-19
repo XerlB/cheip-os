@@ -1,0 +1,5 @@
+# First-start settings for the HD2 (read once, when the shell makes its data file)
+# the interface is drawn by a 1 GHz core: no animations
+noanim=1
+# screen stays on for 5 minutes while the port is being tested (0=15 s ... 4=5 min, 5=never)
+screen_timeout=4

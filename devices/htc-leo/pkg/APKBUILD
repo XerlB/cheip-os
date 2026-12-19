@@ -2,7 +2,7 @@
 maintainer="XerlB <xerlb@users.noreply.github.com>"
 pkgname=cheip-device-htc-leo
 pkgver=0.1
-pkgrel=4
+pkgrel=5
 pkgdesc="Cheip OS: HTC HD2 (htc-leo) device settings"
 url="https://github.com/cheipstudio-cmyk/cheip-os"
 arch="noarch"
@@ -10,10 +10,11 @@ license="GPL-3.0-or-later"
 depends="cheip-shell postmarketos-ui-cheip openssh-server linux-firmware-brcm"
 install="$pkgname.post-install"
 options="!check"
-source="shell.env ssh-usb.conf sysctl-htc-leo.conf"
+source="shell.env ssh-usb.conf sysctl-htc-leo.conf prefs.default"
 
 package() {
 	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
+	install -Dm644 "$srcdir"/prefs.default "$pkgdir"/var/lib/cheip/prefs.default
 	install -Dm644 "$srcdir"/ssh-usb.conf "$pkgdir"/etc/ssh/sshd_config.d/50-cheip-usb.conf
 	# the I2C controller locks up when an address does not answer: no bus scan
 	install -Dm644 /dev/null "$pkgdir"/var/lib/cheip/no-i2cscan
