@@ -4,9 +4,10 @@ Snapdragon S1 QSD8250 (one Scorpion core, ARMv7, 1 GHz), about 452 MB of RAM
 seen by Linux (448 MB T8585; 576 MB on the T-Mobile US model), Adreno 200,
 4.3" 480x800, microSD.
 
-**Work in progress: the plain postmarketOS image builds and starts on a real
-phone (kernel, initramfs, USB network, keys, touch, Wi-Fi scan). Cheip OS
-itself has not been started on it yet.**
+**Work in progress: the plain postmarketOS image and the Cheip OS image both
+build and start on a real phone. The Cheip shell runs (software renderer) and
+shows its welcome screen; the picture reaches the screen with tearing bands
+and the screen goes black when the shell turns it off. See "Cheip OS image".**
 
 ## Where it stands
 
@@ -87,13 +88,44 @@ instead.
   make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- olddefconfig
   ```
 
-- `APKBUILD` + `files/`: `cheip-device-htc-leo` (interface scale for a 480
-  pixel wide screen).
+- `pkg/`: `cheip-device-htc-leo`: interface scale for a 480 pixel wide screen,
+  SSH on the USB cable only (172.16.42.1), `no-i2cscan`, Broadcom firmware
+  dependency, and no over-the-air repository for now.
+- `kernel/pending/`: patches written and built but not tried on the phone yet
+  (microp backlight).
 - `.github/workflows/htc-leo-image.yml` (fork only, not part of a pull
   request): builds plain postmarketOS, artifact `htc-leo-image`: a GPT
   card image with `EFI/BOOT/BOOTARM.EFI` (systemd-boot), the kernel and the
   device tree on the first partition. For the first boots, remove `quiet`
   from `loader/entries/pmos.conf` on the card to see the messages.
+
+## Cheip OS image
+
+`.github/workflows/htc-leo-cheip-image.yml` (fork only) cross-compiles the shell
+for the Scorpion core (`CHEIP_CPUFLAGS`/`CHEIP_RUSTCPU`: ARMv7-A, VFPv3 and
+NEON; the Lumia settings, Cortex-A7 with VFPv4, die with "Illegal
+instruction"), builds the kernel and the Cheip packages with pmbootstrap
+(OpenRC, `ui cheip`), switches the Cheip services on in the image, and
+uploads `htc-leo-cheip-image` (`htc-leo-cheip.img.xz`, raw card image).
+
+Debugging a running image from the PC (the phone is 172.16.42.1):
+
+```sh
+ssh cheip@172.16.42.1      # password "cheip", on the USB cable only
+```
+
+- The shell's `i2cscan` (40 s after it starts) read every I2C address and
+  locked the controller, which killed touch and the battery gauge. The device
+  package ships `/var/lib/cheip/no-i2cscan`, which the helper honours. The
+  cause is in the kernel driver (patch 0006: the bus recovery left the pins on
+  the GPIO function). Until then
+  `echo a9900000.i2c > /sys/bus/platform/drivers/i2c-qsd8250/{unbind,bind}`
+  brings the bus back.
+- A screenshot is the UEFI framebuffer: `mmap` of `/dev/mem` at `0x02a00000`,
+  480x800 XRGB8888, 1 536 000 bytes.
+- The screen "black" at rest is the shell's screen-off: simpledrm clears the
+  plane. The backlight is switched by the microp chip, which Linux does not
+  drive yet, so the panel stays lit.
 
 The interface is drawn by the CPU: with no `/dev/dri/renderD128` the Cheip
 session picks `linuxkms-software` by itself.
