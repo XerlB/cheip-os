@@ -7,6 +7,7 @@
   "pmos_device": "xiaomi-nitrogen",
   "status": "port",
   "maintainer": "XerlB",
+  "tested": "0.6.42",
   "works": [
     "display",
     "touch",
