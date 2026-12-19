@@ -5,9 +5,14 @@ name: HD2 Cheip OS image
 # our mainline-based kernel, and a microSD image for the EDK2 UEFI.
 # Debug access stays: USB networking (172.16.42.1) with SSH on the cable only.
 # Nothing here contains HTC files. Output: artifact "htc-leo-cheip-image".
-# By hand only: it takes a while.
+# Starts when this file changes on the port branch (GitHub only offers the
+# manual button for workflows that exist on the default branch).
 on:
   workflow_dispatch:
+  push:
+    branches: [port/htc-leo]
+    paths:
+      - ".github/workflows/htc-leo-cheip-image.yml"
 
 permissions:
   contents: read
