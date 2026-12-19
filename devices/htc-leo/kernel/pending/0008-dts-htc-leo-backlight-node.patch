@@ -1,0 +1,24 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: htc-leo: backlight node for the microp
+
+Reset line GPIO 91; the chip answers at 0x66 only once it is released.
+---
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -227,6 +227,16 @@
+ 		/* the Passion micro-controller of the dtsi: not this phone's */
+ 		/delete-node/ microp@66;
+ 
++		/*
++		 * The LCD backlight sits behind the HD2's own microp chip (0xCC >> 1),
++		 * which stays in reset until GPIO 91 is released
++		 */
++		backlight@66 {
++			compatible = "htc,leo-microp-backlight";
++			reg = <0x66>;
++			reset-gpios = <&gpio 91 GPIO_ACTIVE_LOW>;
++		};
++
+ 		touchscreen@15 {
+ 			compatible = "htc,leo-touchscreen";
+ 			reg = <0x15>;

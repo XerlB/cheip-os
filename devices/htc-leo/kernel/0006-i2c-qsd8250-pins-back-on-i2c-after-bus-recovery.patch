@@ -1,0 +1,72 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] i2c: qsd8250: put the pins back on the I2C function after a bus recovery
+
+The bus recovery clocks SCL and SDA by hand, which needs the pins on the
+GPIO function (0), and must end on the I2C function (1). The helper had the
+two the wrong way round: the recovery started on the I2C function and
+ended on the GPIO one, so after any NAK (a read of an address nobody
+answers) the controller was disconnected from the pads until the driver
+was bound again: touchscreen and battery gauge dead, with "bus still busy
+after recovery, status 0x2100".
+
+Name the helper argument for what it does and swap the two calls.
+---
+--- a/drivers/i2c/busses/i2c-qsd8250.c
++++ b/drivers/i2c/busses/i2c-qsd8250.c
+@@ -222,11 +222,16 @@
+ 	return IRQ_HANDLED;
+ }
+ 
+-static void msm_i2c_set_gpio_mux(struct msm_i2c_dev *dev, int mux_to_i2c)
++/*
++ * Pin function of SCL and SDA: the I2C controller (function 1, the normal
++ * state) or plain GPIOs (function 0), which the bus recovery uses to clock
++ * the lines by hand.
++ */
++static void msm_i2c_set_gpio_mux(struct msm_i2c_dev *dev, bool gpio)
+ {
+ 	int ret_scl, ret_sda;
+ 
+-	if (mux_to_i2c) {
++	if (gpio) {
+ 		ret_scl = pcom_gpio_tlmm_config(MSM_GPIO_CFG(dev->pin_scl, 0, MSM_GPIO_CFG_OUTPUT,
+ 							       MSM_GPIO_CFG_NO_PULL, MSM_GPIO_CFG_8MA), 0);
+ 		ret_sda = pcom_gpio_tlmm_config(MSM_GPIO_CFG(dev->pin_sda, 0, MSM_GPIO_CFG_OUTPUT,
+@@ -240,8 +245,8 @@
+ 
+ 	if (ret_scl || ret_sda)
+ 		dev_warn(dev->dev,
+-			 "pcom_gpio_tlmm_config failed: mux_to_i2c=%d pin_scl=%u ret=%d, pin_sda=%u ret=%d\n",
+-			 mux_to_i2c, dev->pin_scl, ret_scl, dev->pin_sda, ret_sda);
++			 "pcom_gpio_tlmm_config failed: gpio=%d pin_scl=%u ret=%d, pin_sda=%u ret=%d\n",
++			 gpio, dev->pin_scl, ret_scl, dev->pin_sda, ret_sda);
+ }
+ 
+ static int msm_i2c_poll_notbusy(struct msm_i2c_dev *dev, bool warn)
+@@ -274,7 +279,7 @@
+ 	if (!(status & (I2C_STATUS_BUS_ACTIVE | I2C_STATUS_WR_BUFFER_FULL)))
+ 		return 0;
+ 
+-	msm_i2c_set_gpio_mux(dev, 0);
++	msm_i2c_set_gpio_mux(dev, true);
+ 
+ 	if (status & I2C_STATUS_RD_BUFFER_FULL) {
+ 		writel(I2C_WRITE_DATA_LAST_BYTE, dev->base + I2C_WRITE_DATA);
+@@ -311,7 +316,7 @@
+ 	gpiod_direction_input(dev->gpio_scl);
+ 	gpiod_direction_input(dev->gpio_sda);
+ 
+-	msm_i2c_set_gpio_mux(dev, 1);
++	msm_i2c_set_gpio_mux(dev, false);
+ 
+ 	ndelay(10000);
+ 
+@@ -450,7 +455,7 @@
+ 	if (of_property_read_u32(devnode->of_node, "clock-frequency", &clock_freq))
+ 		clock_freq = MSM_I2C_DEFAULT_CLK_HZ;
+ 
+-	msm_i2c_set_gpio_mux(dev, 0);
++	msm_i2c_set_gpio_mux(dev, false);
+ 
+ 	ret = clk_prepare_enable(dev->clk);
+ 	if (ret)

@@ -14,6 +14,10 @@ on:
     paths:
       - ".github/workflows/htc-leo-cheip-image.yml"
       - "devices/htc-leo/pkg/**"
+      - "devices/htc-leo/device-htc-leo/**"
+      - "devices/htc-leo/kernel/*.patch"
+      - "devices/htc-leo/kernel/APKBUILD"
+      - "devices/htc-leo/kernel/config-htc-leo.armv7"
       - "system/**"
       - "packaging/**"
 
