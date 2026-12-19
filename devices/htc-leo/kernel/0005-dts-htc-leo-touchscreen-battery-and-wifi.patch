@@ -1,5 +1,5 @@
 diff --git a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
-index b6a576f..6c02efb 100644
+index b6a576f..1f97eaa 100644
 --- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
 +++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
 @@ -4,6 +4,7 @@
@@ -10,10 +10,17 @@ index b6a576f..6c02efb 100644
  #include "qcom-qsd8250.dtsi"
  
  / {
-@@ -135,6 +136,34 @@
+@@ -135,6 +136,41 @@
  };
  
  &gpio {
++	/* without this state the vibrator pin stays silent: the pad needs the modem's TLMM configuration */
++	vibrator_default: vibrator-default {
++		pins = "gpio100";
++		bias-disable;
++		drive-strength = <8>;
++	};
++
 +	ts_irq_default: ts-irq-default {
 +		pins = "gpio92";
 +		bias-pull-up;
@@ -45,7 +52,16 @@ index b6a576f..6c02efb 100644
  	sdcc2_default: sdcc2-default {
  		clk-pins {
  			pins = "gpio62";
-@@ -179,13 +208,37 @@
+@@ -162,6 +198,8 @@
+ 	};
+ 
+ 	&vibrator {
++			pinctrl-names = "default";
++			pinctrl-0 = <&vibrator_default>;
+ 			enable-gpios = <&gpio 100 GPIO_ACTIVE_HIGH>;
+ 			status = "okay";
+ 	};
+@@ -179,13 +217,37 @@
  
  	&qsd8250_clk {
  		status = "okay";
@@ -88,7 +104,7 @@ index b6a576f..6c02efb 100644
  
  &sdcc2 {
  	status = "okay";
-@@ -216,4 +269,111 @@
+@@ -216,4 +278,111 @@
  			v3p3-supply = <&v3p3_fixed>;
  		};
  	};

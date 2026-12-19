@@ -20,7 +20,7 @@ Tested on a phone in December 2026 (initramfs debug shell, telnet over USB).
 | Keys | works | power/hangup (same key), volume, call, windows, home, back |
 | Key backlight, flash LED | works | |
 | Framebuffer | works | the one the UEFI leaves on screen (simpledrm), colours checked |
-| Vibrator | **no** | GPIO 100 goes high, nothing vibrates; cause unknown |
+| Vibrator | works | `gpio-vibrator`; the pin needs its pinctrl state (modem TLMM configuration), without it nothing vibrates |
 | Display driver (MDP) | **no driver** | |
 | GPU (Adreno 200) | **no node** | `drm/msm` has an A200 entry, nothing wires it to this SoC |
 | Touch | works | `htcleo-ts` driver (patch 0003), I2C 0x15, one and two fingers, scaled to 480x800 |
@@ -129,7 +129,7 @@ it.
 4. ~~Touch~~ done (port of `board-htcleo-ts.c` from the 2.6.32 kernels).
 5. ~~Battery gauge, Wi-Fi scan.~~ done
 6. Cheip OS on the software renderer; measure memory use.
-7. Vibrator, charging, microSD init that sometimes fails at boot (`-110`).
+7. Charging, microSD init that sometimes fails at boot (`-110`).
 8. Display driver, then GPU.
 
 ## References
