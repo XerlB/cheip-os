@@ -1,0 +1,4 @@
+#!/bin/sh
+# SSH over the USB cable (172.16.42.1), to debug the phone from the PC
+rc-update add sshd default >/dev/null 2>&1 || true
+exit 0

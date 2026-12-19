@@ -49,7 +49,7 @@ jobs:
           cp -r devices/htc-leo/device-htc-leo "$APORTS/device/testing/"
           mkdir -p "$APORTS/device/testing/linux-htc-leo"
           cp devices/htc-leo/kernel/APKBUILD devices/htc-leo/kernel/config-htc-leo.armv7 \
-            "$APORTS/device/testing/linux-htc-leo/"
+            devices/htc-leo/kernel/*.patch "$APORTS/device/testing/linux-htc-leo/"
           pmbootstrap config device htc-leo || { tail -n 40 "$WORK/log.txt"; exit 1; }
 
       - name: Kernel source, from the cache

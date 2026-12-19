@@ -1,0 +1,237 @@
+name: HD2 Cheip OS image
+
+# Cheip OS for the HTC HD2 (htc-leo): the shell cross-compiled for armv7
+# (FemtoVG/software renderer, no GPU on this phone yet), the Cheip packages,
+# our mainline-based kernel, and a microSD image for the EDK2 UEFI.
+# Debug access stays: USB networking (172.16.42.1) with SSH on the cable only.
+# Nothing here contains HTC files. Output: artifact "htc-leo-cheip-image".
+# By hand only: it takes a while.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CHEIP_APK_KEY: ${{ secrets.CHEIP_APK_KEY }}
+  # Debug phase: first password of the "cheip" user (SSH over USB only)
+  PMOS_PASSWORD: cheip
+
+jobs:
+  shell:
+    # cross-compiled on the x86 runner, as for the Lumia release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CHEIP_ARCH: armv7
+      # FemtoVG + software renderer: the software one is chosen at run time
+      # when there is no /dev/dri/renderD128, as on the HD2
+      CHEIP_FEATURES: device
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: |
+          VER="$(tr -d ' \n' < RELEASE)"
+          sed -i "0,/^version = .*/s//version = \"$VER\"/" shell/Cargo.toml
+      - name: Alpine edge armv7 sysroot
+        run: sh scripts/cross-sysroot.sh "$PWD/sysroot"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-unknown-linux-musleabihf
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v2-u2404
+          workspaces: shell
+          shared-key: armv7-device
+          cache-on-failure: true
+      - name: Build
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: sh scripts/cross-shell.sh sysroot cheip-shell-armv7 strip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hd2-shell-armv7
+          path: cheip-shell-armv7
+          retention-days: 3
+          if-no-files-found: error
+
+  image:
+    needs: [shell]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: hd2-shell-armv7
+          path: prebuilt/
+
+      - name: Version and the shell in the source tarball
+        run: |
+          VER="$(tr -d ' \n' < RELEASE)"
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          sed -i "0,/^version = .*/s//version = \"$VER\"/" shell/Cargo.toml
+          sed -i "s/^pkgver=.*/pkgver=$VER/" packaging/cheip-shell/APKBUILD packaging/postmarketos-ui-cheip/APKBUILD
+          (cd shell && cargo metadata --format-version 1 > /dev/null)
+          # the APKBUILD takes the cross-compiled shell from the tarball
+          chmod 755 prebuilt/cheip-shell-armv7 && git add -f prebuilt/cheip-shell-armv7
+          git -c user.name=ci -c user.email=ci@invalid commit -qam "image $VER"
+
+      - name: pmbootstrap
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git openssl python3 kpartx xz-utils android-sdk-libsparse-utils
+          git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git "$HOME/pmbootstrap"
+          mkdir -p "$HOME/.local/bin"
+          ln -s "$HOME/pmbootstrap/pmbootstrap.py" "$HOME/.local/bin/pmbootstrap"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo modprobe loop || true
+
+      - name: Configure
+        run: |
+          yes "" | pmbootstrap init || true
+          pmbootstrap config user cheip
+          pmbootstrap config hostname cheip-os
+          echo "WORK=$(pmbootstrap config work)" >> "$GITHUB_ENV"
+          echo "APORTS=$(pmbootstrap config aports)" >> "$GITHUB_ENV"
+
+      - name: Signing key
+        run: |
+          mkdir -p "$WORK/config_abuild" "$WORK/config_apk_keys"
+          if [ -z "$CHEIP_APK_KEY" ]; then
+            echo "::warning::CHEIP_APK_KEY missing: throwaway key (test build)"
+            openssl genrsa -out /tmp/tmp.rsa 2048
+            openssl rsa -in /tmp/tmp.rsa -pubout -out keys/cheip-os.rsa.pub
+            CHEIP_APK_KEY="$(cat /tmp/tmp.rsa)"
+          fi
+          printf '%s\n' "$CHEIP_APK_KEY" > "$WORK/config_abuild/cheip-os.rsa"
+          cp keys/cheip-os.rsa.pub "$WORK/config_abuild/cheip-os.rsa.pub"
+          cp keys/cheip-os.rsa.pub "$WORK/config_apk_keys/cheip-os.rsa.pub"
+          echo 'PACKAGER_PRIVKEY="/home/pmos/.abuild/cheip-os.rsa"' > "$WORK/config_abuild/abuild.conf"
+          chmod 600 "$WORK/config_abuild/cheip-os.rsa"
+          sudo chown -R 12345:12345 "$WORK/config_abuild"
+
+      - name: Our kernel and device package (quiet boot)
+        run: |
+          # the old downstream packages with the same names sit in "archived"
+          rm -rf "$APORTS/device/archived/device-htc-leo" "$APORTS/device/archived/linux-htc-leo"
+          rm -rf "$APORTS/device/testing/device-htc-leo" "$APORTS/device/testing/linux-htc-leo"
+          cp -r devices/htc-leo/device-htc-leo "$APORTS/device/testing/"
+          D="$APORTS/device/testing/device-htc-leo"
+          # No debug shell in the initramfs and no screen pager: the boot goes
+          # on to Cheip OS. The initramfs still brings up USB networking (and
+          # "pmos.debug-shell" on the loader entry brings the shell back).
+          cat > "$D/kernel-cmdline.conf" <<'EOF'
+          # The loader entry's command line replaces the bootargs of the device tree.
+          # rodata=off: the kernel tree does not boot with read-only kernel memory
+          rodata=off
+          console=tty0
+          log_buf_len=2M
+          EOF
+          printf '#!/bin/sh\n# no debug hook in the Cheip OS image\nexit 0\n' > "$D/initfs-hook.sh"
+          mkdir -p "$APORTS/device/testing/linux-htc-leo"
+          cp devices/htc-leo/kernel/APKBUILD devices/htc-leo/kernel/config-htc-leo.armv7 \
+            "$APORTS/device/testing/linux-htc-leo/"
+          # the kernel patches are the APKBUILD's own sources
+          cp devices/htc-leo/kernel/*.patch "$APORTS/device/testing/linux-htc-leo/" 2>/dev/null || true
+          cp devices/htc-leo/kernel/config-additions "$APORTS/device/testing/linux-htc-leo/" 2>/dev/null || true
+          pmbootstrap config device htc-leo || { tail -n 40 "$WORK/log.txt"; exit 1; }
+          pmbootstrap checksum device-htc-leo || { tail -n 40 "$WORK/log.txt"; exit 1; }
+
+      - name: Cheip OS packages
+        run: |
+          mkdir -p "$APORTS/cheip"
+          cp -r packaging/cheip-shell packaging/postmarketos-ui-cheip "$APORTS/cheip/"
+          git archive --format=tar.gz --prefix="cheip-os-$VER/" -o "$APORTS/cheip/cheip-shell/cheip-os-$VER.tar.gz" HEAD
+          cp -r devices/htc-leo/pkg "$APORTS/cheip/cheip-device-htc-leo"
+          cp keys/cheip-os.rsa.pub "$APORTS/cheip/postmarketos-ui-cheip/"
+          pmbootstrap config ui cheip
+          for pk in cheip-shell postmarketos-ui-cheip cheip-device-htc-leo; do
+            pmbootstrap checksum "$pk" || { echo "::error::checksum $pk"; tail -n 60 "$WORK/log.txt"; exit 1; }
+          done
+
+      - name: Kernel source, from the cache
+        id: src
+        uses: actions/cache/restore@v4
+        with:
+          path: kernel-src
+          key: htc-leo-src-${{ hashFiles('devices/htc-leo/kernel/APKBUILD') }}
+
+      - name: Kernel source, downloaded
+        if: steps.src.outputs.cache-hit != 'true'
+        run: |
+          # GitHub often answers 429 to abuild's single try: retry here
+          C="$(sed -n 's/^_commit="\(.*\)"/\1/p' devices/htc-leo/kernel/APKBUILD)"
+          mkdir -p kernel-src
+          curl -fsSL --retry 10 --retry-delay 60 --retry-all-errors \
+            -o "kernel-src/linux-htc-leo-$C.tar.gz" \
+            "https://github.com/HTC-Leo-Revival-Project/linux/archive/$C.tar.gz"
+
+      - name: Keep the kernel source for the next run
+        if: steps.src.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: kernel-src
+          key: htc-leo-src-${{ hashFiles('devices/htc-leo/kernel/APKBUILD') }}
+
+      - name: Kernel source, where abuild looks for it
+        run: |
+          sudo mkdir -p "$WORK/cache_distfiles"
+          sudo cp kernel-src/* "$WORK/cache_distfiles/"
+          sudo chown -R 12345:12345 "$WORK/cache_distfiles"
+
+      - name: Cache ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.WORK }}/cache_ccache_armv7
+          key: ccache-htc-leo-${{ github.run_id }}
+          restore-keys: ccache-htc-leo-
+
+      - name: Build the packages
+        run: |
+          pmbootstrap -y build --arch armv7 linux-htc-leo device-htc-leo || { tail -n 80 "$WORK/log.txt"; exit 1; }
+          # a mirror that fails once is tried again
+          pmbootstrap -y build --arch armv7 cheip-shell postmarketos-ui-cheip cheip-device-htc-leo \
+            || { sleep 60; pmbootstrap -y build --arch armv7 cheip-shell postmarketos-ui-cheip cheip-device-htc-leo; } \
+            || { tail -n 120 "$WORK/log.txt"; exit 1; }
+
+      # saved even when a later step fails: the kernel takes 20 minutes
+      - name: Keep ccache
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.WORK }}/cache_ccache_armv7
+          key: ccache-htc-leo-${{ github.run_id }}
+
+      - name: Image
+        run: |
+          pmbootstrap -y install --zap --password "$PMOS_PASSWORD" --add cheip-device-htc-leo \
+            || { tail -n 120 "$WORK/log.txt"; exit 1; }
+          mkdir -p out
+          pmbootstrap export out
+          ls -laL out
+
+      - name: Pack (the raw image is what goes on the microSD card)
+        run: |
+          cd out
+          cp -L htc-leo.img card.img
+          if file -b card.img | grep -q 'Android sparse image'; then
+            simg2img card.img card.raw && mv -f card.raw card.img
+          fi
+          sfdisk -l card.img
+          mv card.img ../htc-leo-cheip.img
+          cd ..
+          xz -T0 -3 htc-leo-cheip.img
+          sha256sum htc-leo-cheip.img.xz | tee SHA256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: htc-leo-cheip-image
+          path: |
+            htc-leo-cheip.img.xz
+            SHA256
+          if-no-files-found: error
+
+      - name: Log on failure
+        if: failure()
+        run: tail -n 200 "$WORK/log.txt" || true

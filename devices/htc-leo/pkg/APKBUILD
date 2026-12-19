@@ -2,19 +2,20 @@
 maintainer="XerlB <xerlb@users.noreply.github.com>"
 pkgname=cheip-device-htc-leo
 pkgver=0.1
-pkgrel=0
+pkgrel=1
 pkgdesc="Cheip OS: HTC HD2 (htc-leo) device settings"
 url="https://github.com/cheipstudio-cmyk/cheip-os"
 arch="noarch"
 license="GPL-3.0-or-later"
-depends="cheip-shell"
+depends="cheip-shell openssh-server"
+install="$pkgname.post-install"
 options="!check"
-source="shell.env"
+source="shell.env ssh-usb.conf sysctl-htc-leo.conf"
 
 package() {
 	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
+	install -Dm644 "$srcdir"/ssh-usb.conf "$pkgdir"/etc/ssh/sshd_config.d/50-cheip-usb.conf
+	install -Dm644 "$srcdir"/sysctl-htc-leo.conf "$pkgdir"/etc/sysctl.d/91-htc-leo.conf
 }
 
-sha512sums="
-95145ccb3937e077227cac66afa66036c2db79f86451a5eded94ed8c1cbe6f4a3900eea550e47bcca2f3a66600b268f353116b19489c37c3a851dfa3bd6567d5  shell.env
-"
+sha512sums="SKIP"
