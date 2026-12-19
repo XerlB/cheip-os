@@ -212,6 +212,20 @@ jobs:
             simg2img card.img card.raw && mv -f card.raw card.img
           fi
           sfdisk -l card.img
+          # pmbootstrap leaves only its own services in the default runlevel
+          # (the rc-update of the Cheip post-install scripts is not kept):
+          # switch the Cheip ones on in the image itself
+          LOOP=$(sudo losetup -fP --show card.img)
+          sudo mkdir -p /mnt/hd2root && sudo mount "${LOOP}p2" /mnt/hd2root
+          for sv in networkmanager cheip-firmware cheip-usb cheip-shell cheip-bootcheck; do
+            if [ -e "/mnt/hd2root/etc/init.d/$sv" ]; then
+              sudo ln -sf "/etc/init.d/$sv" "/mnt/hd2root/etc/runlevels/default/$sv"
+            else
+              echo "::warning::no init script for $sv"
+            fi
+          done
+          ls -l /mnt/hd2root/etc/runlevels/default
+          sudo umount /mnt/hd2root && sudo losetup -d "$LOOP"
           mv card.img ../htc-leo-cheip.img
           cd ..
           xz -T0 -3 htc-leo-cheip.img
