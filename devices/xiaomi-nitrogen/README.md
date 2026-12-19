@@ -11,8 +11,8 @@ sdm660-mainline kernel plus the patches in `kernel/`.
 | Charging, battery level, USB, storage | Calls, mobile data (Free's 4G is voice-over-4G only) |
 | Loudspeaker, earpiece, headphones (plug detection, tone in both ears), main microphone | |
 | Rear and front cameras: photos, flash, video with sound | Depth camera (so no Portrait mode) |
-| Auto-rotate, flashlight, power and volume keys, vibration | Fingerprint reader (driven by a closed TrustZone app) |
-| Automatic sleep, date kept across restarts, CPU frequency scaling | FM radio (no sound path) |
+| Auto-rotate, flashlight, power and volume keys, vibration | Fingerprint reader (a Goodix one here; only a closed, signed TrustZone app can talk to it, so Linux cannot read it) |
+| Automatic sleep, date kept across restarts, CPU frequency scaling | FM radio (no Linux driver for the tuner, no sound path to the audio chip; not tried on the phone) |
 | GPS outdoors | |
 | Bluetooth (scan), modem, SIM, SMS send and receive (Free, France; see Modem) | |
 

@@ -17,9 +17,9 @@ Test: compiled in the quick loop with W=1. Not run on the phone.
 ---
 --- a/drivers/net/ipa2-lite/ipa.c
 +++ b/drivers/net/ipa2-lite/ipa.c
-@@ -46,6 +46,10 @@ bool ipa_debug = true;
+@@ -46,6 +46,10 @@ bool ipa_debug;
  module_param_named(debug, ipa_debug, bool, 0644);
- MODULE_PARM_DESC(debug, "Log QMI messages and IPA events (default 1 in this test image)");
+ MODULE_PARM_DESC(debug, "Log QMI messages and IPA events (default 0)");
  
 +static unsigned int clk_mhz = 40;
 +module_param(clk_mhz, uint, 0444);

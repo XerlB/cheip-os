@@ -1,7 +1,7 @@
 From: Cheip OS <noreply@example.invalid>
 Subject: [PATCH] net: ipa2-lite: Debug: periodic read-only health line, quieter log for responses
 
-What: two debug-only changes (both behind ipa2_lite.debug, default 1):
+What: two debug-only changes (both behind ipa2_lite.debug, default 0, so off unless asked for):
  1. When the modem handshake is complete (data device attached), a delayed
     work prints one line 100 ms later and then every 10 s, 19 lines in all
     (about 3 minutes): "health N/19: IPA version reg, IPA irq status and

@@ -1,8 +1,8 @@
 From: Cheip OS <noreply@example.invalid>
 Subject: [PATCH] net: ipa2-lite: Debug log of every QMI message and IPA event
 
-What: a debug log for the test image. Module parameter ipa2_lite.debug
-(default 1 here; 0 turns it off; can be changed at run time in
+What: a debug log. Module parameter ipa2_lite.debug
+(default 0, so quiet; 1 turns it on, 0 off; can be changed at run time in
 /sys/module/ipa2_lite/parameters/debug). With it on, the driver prints, each
 line with the time in ms since boot ("[t=...ms]"):
  - every QMI message that reaches the AP side of the IPA service (service
@@ -283,9 +283,9 @@ Test: compiled in the quick loop with W=1. Not run on the phone.
  module_param(enable, bool, 0444);
  MODULE_PARM_DESC(enable, "Set to 0 to stop the driver from touching the IPA hardware (default 1)");
  
-+bool ipa_debug = true;
++bool ipa_debug;
 +module_param_named(debug, ipa_debug, bool, 0644);
-+MODULE_PARM_DESC(debug, "Log QMI messages and IPA events (default 1 in this test image)");
++MODULE_PARM_DESC(debug, "Log QMI messages and IPA events (default 0)");
 +
  static bool test_mode;
  module_param(test_mode, bool, 0644);
