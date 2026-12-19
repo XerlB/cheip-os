@@ -13,6 +13,9 @@ on:
     branches: [port/htc-leo]
     paths:
       - ".github/workflows/htc-leo-cheip-image.yml"
+      - "devices/htc-leo/pkg/**"
+      - "system/**"
+      - "packaging/**"
 
 permissions:
   contents: read
