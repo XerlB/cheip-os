@@ -98,6 +98,9 @@ jobs:
           yes "" | pmbootstrap init || true
           pmbootstrap config user cheip
           pmbootstrap config hostname cheip-os
+          # Cheip OS runs on OpenRC; set before the first chroot is made (a
+          # change of channel afterwards makes pmbootstrap refuse the chroot)
+          pmbootstrap config systemd never
           echo "WORK=$(pmbootstrap config work)" >> "$GITHUB_ENV"
           echo "APORTS=$(pmbootstrap config aports)" >> "$GITHUB_ENV"
 
@@ -142,7 +145,6 @@ jobs:
           cp devices/htc-leo/kernel/*.patch "$APORTS/device/testing/linux-htc-leo/" 2>/dev/null || true
           cp devices/htc-leo/kernel/config-additions "$APORTS/device/testing/linux-htc-leo/" 2>/dev/null || true
           pmbootstrap config device htc-leo || { tail -n 40 "$WORK/log.txt"; exit 1; }
-          pmbootstrap checksum device-htc-leo || { tail -n 40 "$WORK/log.txt"; exit 1; }
 
       - name: Cheip OS packages
         run: |
@@ -152,7 +154,7 @@ jobs:
           cp -r devices/htc-leo/pkg "$APORTS/cheip/cheip-device-htc-leo"
           cp keys/cheip-os.rsa.pub "$APORTS/cheip/postmarketos-ui-cheip/"
           pmbootstrap config ui cheip
-          for pk in cheip-shell postmarketos-ui-cheip cheip-device-htc-leo; do
+          for pk in device-htc-leo cheip-shell postmarketos-ui-cheip cheip-device-htc-leo; do
             pmbootstrap checksum "$pk" || { echo "::error::checksum $pk"; tail -n 60 "$WORK/log.txt"; exit 1; }
           done
 
