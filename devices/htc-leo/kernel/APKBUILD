@@ -3,7 +3,7 @@ maintainer="XerlB <xerlb@users.noreply.github.com>"
 _flavor="htc-leo"
 pkgname=linux-htc-leo
 pkgver=7.1.6
-pkgrel=1
+pkgrel=2
 # branch winceclocks: clocks through PCOM_CLK_REGIME_SEC_* (the modem of this phone
 # refuses PCOM_CLKCTL_RPC_ENABLE), 7 commits after 17e4827
 _commit="1bf29457e869449cdf1aa111d6f1100259881cc3"
@@ -39,6 +39,9 @@ source="
 	$_config
 	0001-usb-chipidea-msm-qsd8250-force-session-valid.patch
 	0002-dts-htc-leo-usb-clock-and-key-matrix.patch
+	0003-input-touchscreen-add-htc-leo-touchscreen-driver.patch
+	0004-power-supply-add-minimal-ds2746-battery-driver.patch
+	0005-dts-htc-leo-touchscreen-battery-and-wifi.patch
 	"
 builddir="$srcdir/linux-$_commit"
 
@@ -69,7 +72,10 @@ package() {
 
 sha512sums="
 9eca506489b104b6a97a7168ad6cc6ff2e92fe1030537ae87f50ff016725b91cba4e68a19d5e3c070a070ab0c97057bfd30c24d827a959cbd84a9fe8059a8e39  linux-htc-leo-1bf29457e869449cdf1aa111d6f1100259881cc3.tar.gz
-2a4571ba4bf540a75a7167d6177701a076160791961e8e8f0a9549691910fcc4dfe0e65a46c305782b600228aed48b42e3e27918b2750273c2943d943caf16d8  config-htc-leo.armv7
+6f094c76ff0fce96ddfb8266bd1ac26b78d9e8d5919737c8478f338585bb087d1da2b349cea1d890847b5abd2632e8caaee2e377ed15d5f4a919379f19d61e0e  config-htc-leo.armv7
 f842ec47180d59943503704c837f013f43c4d83430331bc308ed88e5a9df0e9f870574e1728d7b0ac7635dfbd6889d80274e9cd9a6288994cfa8f9a0caf5a7f2  0001-usb-chipidea-msm-qsd8250-force-session-valid.patch
 d664d94aa871c0e7792d1d61d79f094b37801b36047172cd22abe450ff549d7f8e1cd477c6544ad848e906a7fd0487ad635d4d62ddeafbc2720728ffe18f36ac  0002-dts-htc-leo-usb-clock-and-key-matrix.patch
+147c0e57d9efe0f553fad3ad80003c69700754a92f32d0beacc19d645c0bf75d61480ee80c8e40fdd89acbdf0d7cc925d12bf0c11e6776c29970a0e50a6cb97e  0003-input-touchscreen-add-htc-leo-touchscreen-driver.patch
+be1158c446a542483b49e506e408bc626c7129fe8cde684675941d26aaf1828354b99ce7a38d32805776d02a388d98d2f8ec2aeabb976d2efeb4119d577ef191  0004-power-supply-add-minimal-ds2746-battery-driver.patch
+fa70e61a75c72e16a17135cbed5a0710a8ce53d384b6411a6f01f901531cc829430a344c686052f77ac8de1c00b3cd0b72d2bf9dbd83024731318623d4a0d1ce  0005-dts-htc-leo-touchscreen-battery-and-wifi.patch
 "

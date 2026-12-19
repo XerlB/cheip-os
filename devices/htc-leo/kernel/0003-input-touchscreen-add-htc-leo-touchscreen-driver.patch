@@ -1,0 +1,341 @@
+diff --git a/drivers/input/touchscreen/Kconfig b/drivers/input/touchscreen/Kconfig
+index aeaf9a9..e8adc01 100644
+--- a/drivers/input/touchscreen/Kconfig
++++ b/drivers/input/touchscreen/Kconfig
+@@ -755,6 +755,16 @@ config TOUCHSCREEN_IPAQ_MICRO
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called ipaq-micro-ts.
+ 
++config TOUCHSCREEN_HTCLEO
++	tristate "HTC HD2 (Leo) touchscreen"
++	depends on I2C && OF
++	help
++	  Say Y here if you have an HTC HD2 (Leo) and want its touchscreen.
++	  It is the type 2A controller at I2C address 0x15, two fingers.
++
++	  To compile this driver as a module, choose M here: the
++	  module will be called htcleo-ts.
++
+ config TOUCHSCREEN_HTCPEN
+ 	tristate "HTC Shift X9500 touchscreen"
+ 	depends on ISA
+diff --git a/drivers/input/touchscreen/Makefile b/drivers/input/touchscreen/Makefile
+index 9e8b276..eb5d280 100644
+--- a/drivers/input/touchscreen/Makefile
++++ b/drivers/input/touchscreen/Makefile
+@@ -72,6 +72,7 @@ obj-$(CONFIG_TOUCHSCREEN_NOVATEK_NVT_TS)	+= novatek-nvt-ts.o
+ obj-$(CONFIG_TOUCHSCREEN_HP600)		+= hp680_ts_input.o
+ obj-$(CONFIG_TOUCHSCREEN_HP7XX)		+= jornada720_ts.o
+ obj-$(CONFIG_TOUCHSCREEN_IPAQ_MICRO)	+= ipaq-micro-ts.o
++obj-$(CONFIG_TOUCHSCREEN_HTCLEO)	+= htcleo-ts.o
+ obj-$(CONFIG_TOUCHSCREEN_HTCPEN)	+= htcpen.o
+ obj-$(CONFIG_TOUCHSCREEN_USB_COMPOSITE)	+= usbtouchscreen.o
+ obj-$(CONFIG_TOUCHSCREEN_PCAP)		+= pcap_ts.o
+diff --git b/drivers/input/touchscreen/htcleo-ts.c b/drivers/input/touchscreen/htcleo-ts.c
+new file mode 100644
+index 0000000..28b34a3
+--- /dev/null
++++ b/drivers/input/touchscreen/htcleo-ts.c
+@@ -0,0 +1,302 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * HTC HD2 (Leo) touchscreen, the "type 2A" controller at I2C address 0x15.
++ *
++ * The power-up sequence, the 9 byte report and the initialisation word come
++ * from the downstream driver (arch/arm/mach-msm/board-htcleo-ts.c,
++ * Copyright (C) 2010 Cotulla), rewritten for the mainline input and GPIO
++ * APIs. The interrupt line of the controller is a level, the GPIO interrupt
++ * controller of the QSD8250 only does edges, so a falling edge starts the
++ * reading and a slow poll of the line catches what an edge can miss.
++ */
++
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/input.h>
++#include <linux/input/mt.h>
++#include <linux/input/touchscreen.h>
++#include <linux/interrupt.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/workqueue.h>
++
++#define HTCLEO_TS_MAX_POINTS	2
++#define HTCLEO_TS_REPORT_LEN	9
++#define HTCLEO_TS_MARK		0x5a
++#define HTCLEO_TS_ID_MARK	0x55
++
++#define HTCLEO_TS_FAST_MS	12
++#define HTCLEO_TS_IDLE_MS	40
++#define HTCLEO_TS_DEBUG_READS	60
++
++struct htcleo_ts {
++	struct i2c_client *client;
++	struct input_dev *input;
++	struct gpio_desc *power;
++	struct gpio_desc *sel;
++	struct gpio_desc *mult;
++	struct gpio_desc *h2w_clk;
++	struct gpio_desc *irq_line;
++	struct delayed_work work;
++	struct touchscreen_properties prop;
++	unsigned int debug_reads;
++	bool touching;
++};
++
++static bool htcleo_ts_debug;
++module_param_named(debug, htcleo_ts_debug, bool, 0644);
++MODULE_PARM_DESC(debug, "log the first raw reports and the identification");
++
++static int htcleo_ts_recv(struct htcleo_ts *ts, u8 *buf, int len)
++{
++	int ret = i2c_master_recv(ts->client, buf, len);
++
++	if (ret < 0)
++		return ret;
++	return ret == len ? 0 : -EIO;
++}
++
++static void htcleo_ts_power_off(struct htcleo_ts *ts)
++{
++	gpiod_set_value_cansleep(ts->sel, 1);
++	gpiod_set_value_cansleep(ts->power, 0);
++	gpiod_set_value_cansleep(ts->mult, 0);
++	gpiod_set_value_cansleep(ts->h2w_clk, 0);
++}
++
++/* The sequence of htcleo_reset_ts(), with timeouts instead of endless loops */
++static int htcleo_ts_power_up(struct htcleo_ts *ts)
++{
++	int i;
++
++	htcleo_ts_power_off(ts);
++	msleep(30);
++
++	gpiod_set_value_cansleep(ts->mult, 1);
++	gpiod_set_value_cansleep(ts->h2w_clk, 1);
++	gpiod_set_value_cansleep(ts->power, 1);
++	msleep(20);
++
++	/* the controller pulls its interrupt line low once it is ready */
++	for (i = 0; i < 50; i++) {
++		if (!gpiod_get_value_cansleep(ts->irq_line))
++			break;
++		msleep(10);
++	}
++	if (i == 50)
++		dev_warn(&ts->client->dev, "interrupt line never went low\n");
++
++	gpiod_set_value_cansleep(ts->sel, 0);
++	msleep(300);
++	return 0;
++}
++
++static int htcleo_ts_identify(struct htcleo_ts *ts)
++{
++	static const u8 init[] = { 0xd0, 0x00, 0x01 };
++	u8 id[4];
++	int ret;
++
++	ret = htcleo_ts_recv(ts, id, sizeof(id));
++	if (ret) {
++		dev_err(&ts->client->dev, "no answer at 0x%02x (%d)\n",
++			ts->client->addr, ret);
++		return ret;
++	}
++	if (htcleo_ts_debug)
++		dev_info(&ts->client->dev, "id bytes %*ph\n", 4, id);
++	if (id[0] != HTCLEO_TS_ID_MARK) {
++		dev_err(&ts->client->dev, "not a type 2A controller (%02x)\n",
++			id[0]);
++		return -ENODEV;
++	}
++
++	ret = i2c_master_send(ts->client, init, sizeof(init));
++	if (ret != sizeof(init)) {
++		dev_err(&ts->client->dev, "init word failed (%d)\n", ret);
++		return ret < 0 ? ret : -EIO;
++	}
++	return 0;
++}
++
++/* raw range of the controller: x 6..576, y 6..952, panel is 480x800 */
++#define HTCLEO_TS_WIDTH		480
++#define HTCLEO_TS_HEIGHT	800
++
++static unsigned int htcleo_ts_scale(unsigned int raw, unsigned int lo,
++				    unsigned int hi, unsigned int size)
++{
++	if (raw <= lo)
++		return 0;
++	if (raw >= hi)
++		return size - 1;
++	return (raw - lo) * (size - 1) / (hi - lo);
++}
++
++static void htcleo_ts_report(struct htcleo_ts *ts, const u8 *b)
++{
++	int count = (b[8] >> 1) & 3;
++	unsigned int x[HTCLEO_TS_MAX_POINTS], y[HTCLEO_TS_MAX_POINTS];
++	int i;
++
++	if (count > HTCLEO_TS_MAX_POINTS)
++		count = HTCLEO_TS_MAX_POINTS;
++
++	x[0] = b[2] | ((b[1] & 0xf0) << 4);
++	y[0] = b[3] | ((b[1] & 0x0f) << 8);
++	x[1] = b[5] | ((b[4] & 0xf0) << 4);
++	y[1] = b[6] | ((b[4] & 0x0f) << 8);
++
++	for (i = 0; i < HTCLEO_TS_MAX_POINTS; i++) {
++		x[i] = htcleo_ts_scale(x[i], 6, 576, HTCLEO_TS_WIDTH);
++		y[i] = htcleo_ts_scale(y[i], 6, 952, HTCLEO_TS_HEIGHT);
++		input_mt_slot(ts->input, i);
++		input_mt_report_slot_state(ts->input, MT_TOOL_FINGER,
++					   i < count);
++		if (i < count)
++			touchscreen_report_pos(ts->input, &ts->prop,
++					       x[i], y[i], true);
++	}
++	input_mt_sync_frame(ts->input);
++	input_sync(ts->input);
++	ts->touching = count != 0;
++}
++
++static void htcleo_ts_work(struct work_struct *work)
++{
++	struct htcleo_ts *ts = container_of(to_delayed_work(work),
++					    struct htcleo_ts, work);
++	u8 buf[HTCLEO_TS_REPORT_LEN];
++	bool line_low = !gpiod_get_value_cansleep(ts->irq_line);
++
++	if (line_low || ts->touching) {
++		if (!htcleo_ts_recv(ts, buf, sizeof(buf))) {
++			if (htcleo_ts_debug &&
++			    ts->debug_reads < HTCLEO_TS_DEBUG_READS) {
++				ts->debug_reads++;
++				dev_info(&ts->client->dev, "report %*ph\n",
++					 HTCLEO_TS_REPORT_LEN, buf);
++			}
++			if (buf[0] == HTCLEO_TS_MARK)
++				htcleo_ts_report(ts, buf);
++		}
++		schedule_delayed_work(&ts->work,
++				      msecs_to_jiffies(HTCLEO_TS_FAST_MS));
++		return;
++	}
++
++	schedule_delayed_work(&ts->work, msecs_to_jiffies(HTCLEO_TS_IDLE_MS));
++}
++
++static irqreturn_t htcleo_ts_irq(int irq, void *data)
++{
++	struct htcleo_ts *ts = data;
++
++	mod_delayed_work(system_wq, &ts->work, 0);
++	return IRQ_HANDLED;
++}
++
++static int htcleo_ts_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct htcleo_ts *ts;
++	int irq, ret;
++
++	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C))
++		return -ENODEV;
++
++	ts = devm_kzalloc(dev, sizeof(*ts), GFP_KERNEL);
++	if (!ts)
++		return -ENOMEM;
++	ts->client = client;
++	i2c_set_clientdata(client, ts);
++	INIT_DELAYED_WORK(&ts->work, htcleo_ts_work);
++
++	ts->sel = devm_gpiod_get(dev, "sel", GPIOD_OUT_HIGH);
++	if (IS_ERR(ts->sel))
++		return dev_err_probe(dev, PTR_ERR(ts->sel), "sel gpio\n");
++	ts->power = devm_gpiod_get(dev, "power", GPIOD_OUT_LOW);
++	if (IS_ERR(ts->power))
++		return dev_err_probe(dev, PTR_ERR(ts->power), "power gpio\n");
++	ts->mult = devm_gpiod_get(dev, "mult", GPIOD_OUT_LOW);
++	if (IS_ERR(ts->mult))
++		return dev_err_probe(dev, PTR_ERR(ts->mult), "mult gpio\n");
++	ts->h2w_clk = devm_gpiod_get(dev, "h2w-clk", GPIOD_OUT_LOW);
++	if (IS_ERR(ts->h2w_clk))
++		return dev_err_probe(dev, PTR_ERR(ts->h2w_clk), "h2w-clk gpio\n");
++	ts->irq_line = devm_gpiod_get(dev, "irq", GPIOD_IN);
++	if (IS_ERR(ts->irq_line))
++		return dev_err_probe(dev, PTR_ERR(ts->irq_line), "irq gpio\n");
++	msleep(100);
++
++	ret = htcleo_ts_power_up(ts);
++	if (ret)
++		return ret;
++	ret = htcleo_ts_identify(ts);
++	if (ret) {
++		htcleo_ts_power_off(ts);
++		return ret;
++	}
++
++	ts->input = devm_input_allocate_device(dev);
++	if (!ts->input)
++		return -ENOMEM;
++	ts->input->name = "htcleo-touchscreen";
++	ts->input->id.bustype = BUS_I2C;
++
++	/* raw units are 1.2 pixel, the same calibration as the downstream driver */
++	input_set_abs_params(ts->input, ABS_MT_POSITION_X, 0, HTCLEO_TS_WIDTH - 1, 0, 0);
++	input_set_abs_params(ts->input, ABS_MT_POSITION_Y, 0, HTCLEO_TS_HEIGHT - 1, 0, 0);
++	touchscreen_parse_properties(ts->input, true, &ts->prop);
++
++	ret = input_mt_init_slots(ts->input, HTCLEO_TS_MAX_POINTS,
++				  INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED);
++	if (ret)
++		return ret;
++	ret = input_register_device(ts->input);
++	if (ret)
++		return ret;
++
++	irq = gpiod_to_irq(ts->irq_line);
++	if (irq > 0) {
++		ret = devm_request_irq(dev, irq, htcleo_ts_irq,
++				       IRQF_TRIGGER_FALLING, "htcleo-ts", ts);
++		if (ret)
++			dev_warn(dev, "no interrupt (%d), polling only\n", ret);
++	} else {
++		dev_warn(dev, "no interrupt for the line (%d), polling only\n",
++			 irq);
++	}
++
++	schedule_delayed_work(&ts->work, msecs_to_jiffies(HTCLEO_TS_IDLE_MS));
++	dev_info(dev, "touchscreen started\n");
++	return 0;
++}
++
++static void htcleo_ts_remove(struct i2c_client *client)
++{
++	struct htcleo_ts *ts = i2c_get_clientdata(client);
++
++	cancel_delayed_work_sync(&ts->work);
++	htcleo_ts_power_off(ts);
++}
++
++static const struct of_device_id htcleo_ts_of_match[] = {
++	{ .compatible = "htc,leo-touchscreen" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, htcleo_ts_of_match);
++
++static struct i2c_driver htcleo_ts_driver = {
++	.driver = {
++		.name = "htcleo-ts",
++		.of_match_table = htcleo_ts_of_match,
++	},
++	.probe = htcleo_ts_probe,
++	.remove = htcleo_ts_remove,
++};
++module_i2c_driver(htcleo_ts_driver);
++
++MODULE_DESCRIPTION("HTC HD2 (Leo) touchscreen");
++MODULE_LICENSE("GPL");

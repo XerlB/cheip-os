@@ -1,0 +1,204 @@
+diff --git a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+index b6a576f..6c02efb 100644
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -4,6 +4,7 @@
+  * Copyright (c) 2023, HTC Leo Revival Project. All rights reserved.
+  */
+ 
++#include <dt-bindings/interrupt-controller/irq.h>
+ #include "qcom-qsd8250.dtsi"
+ 
+ / {
+@@ -135,6 +136,34 @@
+ };
+ 
+ &gpio {
++	ts_irq_default: ts-irq-default {
++		pins = "gpio92";
++		bias-pull-up;
++		drive-strength = <8>;
++	};
++
++	sdcc1_default: sdcc1-default {
++		clk-pins {
++			pins = "gpio56";
++			function = "func1";
++			bias-disable;
++			drive-strength = <8>;
++		};
++
++		cmd-dat-pins {
++			pins = "gpio51", "gpio52", "gpio53", "gpio54", "gpio55";
++			function = "func1";
++			bias-pull-up;
++			drive-strength = <4>;
++		};
++	};
++
++	wlan_irq_default: wlan-irq-default {
++		pins = "gpio152";
++		bias-disable;
++		drive-strength = <4>;
++	};
++
+ 	sdcc2_default: sdcc2-default {
+ 		clk-pins {
+ 			pins = "gpio62";
+@@ -179,13 +208,37 @@
+ 
+ 	&qsd8250_clk {
+ 		status = "okay";
+-    	qcom,clk-ids = <9 67 16 36 37 52 78 80 53>; // 0 1 2 3 4 5 6 7 8
++    	qcom,clk-ids = <9 67 16 36 37 52 78 80 53 66 17>; // 0 1 2 3 4 5 6 7 8 9=SDC1 card 10=SDC1 bus
+ 	};
+ 
+-    &i2c0 {
+-		status = "disabled";
+-        clocks = <&qsd8250_clk 0>;
+-    };
++	&i2c0 {
++		status = "okay";
++		clocks = <&qsd8250_clk 0>;
++
++		/* the Passion micro-controller of the dtsi: not this phone's */
++		/delete-node/ microp@66;
++
++		touchscreen@15 {
++			compatible = "htc,leo-touchscreen";
++			reg = <0x15>;
++
++			power-gpios = <&gpio 160 GPIO_ACTIVE_HIGH>;
++			sel-gpios = <&gpio 108 GPIO_ACTIVE_HIGH>;
++			mult-gpios = <&gpio 82 GPIO_ACTIVE_HIGH>;
++			h2w-clk-gpios = <&gpio 27 GPIO_ACTIVE_HIGH>;
++			irq-gpios = <&gpio 92 GPIO_ACTIVE_HIGH>;
++
++			pinctrl-names = "default";
++			pinctrl-0 = <&ts_irq_default>;
++		};
++
++		/* gas gauge; sense resistor value to be verified on the phone */
++		battery@26 {
++			compatible = "maxim,ds2746";
++			reg = <0x26>;
++			maxim,rsns-microohm = <20000>;
++		};
++	};
+ 
+ &sdcc2 {
+ 	status = "okay";
+@@ -216,4 +269,111 @@
+ 			v3p3-supply = <&v3p3_fixed>;
+ 		};
+ 	};
+-};
+\ No newline at end of file
++};
++
++/*
++ * BCM4329 Wi-Fi on sdcc1. The clocks are the modem's numbers 66 (card) and 17 (bus).
++ * The chip needs the PMIC rails below (RFTX, and the others downstream names for
++ * the Wi-Fi block: which ones are really required is not known yet) and its
++ * shutdown line released. wlan-vmmc only tells the MMC core the chip runs at 3 V.
++ * Firmware and nvram (brcmfmac4329-sdio.bin / .txt) are not in this repository.
++ */
++&qsd8250_vreg {
++	wlan_rftx_a: rftx-a {
++		regulator-name = "rftx-a";
++		regulator-always-on;
++		regulator-boot-on;
++		qcom,vreg-id = <11>;
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <3300000>;
++	};
++
++	wlan_rftx_b: rftx-b {
++		regulator-name = "rftx-b";
++		regulator-always-on;
++		regulator-boot-on;
++		qcom,vreg-id = <12>;
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <3300000>;
++	};
++
++	wlan_a: wlan-a {
++		regulator-name = "wlan-a";
++		qcom,vreg-id = <15>;
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-always-on;
++		regulator-boot-on;
++	};
++
++	wlan_b: wlan-b {
++		regulator-name = "wlan-b";
++		qcom,vreg-id = <16>;
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-always-on;
++		regulator-boot-on;
++	};
++
++	msme1_a: msme1-a {
++		regulator-name = "msme1-a";
++		qcom,vreg-id = <2>;
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-always-on;
++		regulator-boot-on;
++	};
++
++	msme1_b: msme1-b {
++		regulator-name = "msme1-b";
++		qcom,vreg-id = <3>;
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-always-on;
++		regulator-boot-on;
++	};
++};
++
++
++/ {
++	wlan_vmmc: wlan-vmmc {
++		compatible = "regulator-fixed";
++		regulator-name = "wlan-vmmc";
++		regulator-min-microvolt = <3000000>;
++		regulator-max-microvolt = <3000000>;
++		regulator-always-on;
++	};
++
++	wlan_pwrseq: wlan-pwrseq {
++		compatible = "mmc-pwrseq-simple";
++		reset-gpios = <&gpio 129 GPIO_ACTIVE_LOW>;
++		post-power-on-delay-ms = <100>;
++		power-off-delay-us = <100000>;
++	};
++};
++
++&sdcc1 {
++	status = "okay";
++	vmmc-supply = <&wlan_vmmc>;
++	non-removable;
++	mmc-pwrseq = <&wlan_pwrseq>;
++	max-frequency = <24000000>;
++
++	clocks = <&qsd8250_clk 9>, <&qsd8250_clk 10>;
++
++	pinctrl-names = "default";
++	pinctrl-0 = <&sdcc1_default>;
++
++	#address-cells = <1>;
++	#size-cells = <0>;
++
++	wifi@1 {
++		compatible = "brcm,bcm4329-fmac";
++		reg = <1>;
++		interrupt-parent = <&gpio>;
++		interrupts = <152 IRQ_TYPE_EDGE_FALLING>;
++		interrupt-names = "host-wake";
++		pinctrl-names = "default";
++		pinctrl-0 = <&wlan_irq_default>;
++	};
++};

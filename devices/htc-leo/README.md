@@ -5,8 +5,8 @@ seen by Linux (448 MB T8585; 576 MB on the T-Mobile US model), Adreno 200,
 4.3" 480x800, microSD.
 
 **Work in progress: the plain postmarketOS image builds and starts on a real
-phone (kernel, initramfs, USB network, keys). There is no touch driver yet,
-so the shell cannot be used.**
+phone (kernel, initramfs, USB network, keys, touch, Wi-Fi scan). Cheip OS
+itself has not been started on it yet.**
 
 ## Where it stands
 
@@ -20,12 +20,14 @@ Tested on a phone in December 2026 (initramfs debug shell, telnet over USB).
 | Keys | works | power/hangup (same key), volume, call, windows, home, back |
 | Key backlight, flash LED | works | |
 | Framebuffer | works | the one the UEFI leaves on screen (simpledrm), colours checked |
-| Vibrator | not tested | |
+| Vibrator | **no** | GPIO 100 goes high, nothing vibrates; cause unknown |
 | Display driver (MDP) | **no driver** | |
 | GPU (Adreno 200) | **no node** | `drm/msm` has an A200 entry, nothing wires it to this SoC |
-| Touch | **no** | next big piece of work |
-| Wi-Fi, Bluetooth (BCM4329) | **no node** | `brcmfmac` is built as a module |
-| Battery, charging | **no** | |
+| Touch | works | `htcleo-ts` driver (patch 0003), I2C 0x15, one and two fingers, scaled to 480x800 |
+| Wi-Fi (BCM4329) | works | scan checked, no connection tried; needs firmware and nvram files that are **not** in this repository (see below) |
+| Bluetooth (BCM4329) | **no node** | |
+| Battery gauge | works | DS2746 on I2C 0x26 (patch 0004): voltage is right, current scale and capacity curve are estimates |
+| Charging | **no** | |
 | Audio, modem, camera, sensors, sleep | **no** | |
 
 Two limits to know before investing time:
@@ -33,8 +35,11 @@ Two limits to know before investing time:
 - **Memory.** Cheip OS asks for 1 GB of RAM. This phone has about half.
   The kernel here enables zram; the Android apps (Waydroid) are not
   realistic, and the port may never be accepted as `ready`.
-- **Touch.** Without a touch driver the shell cannot be used. It is the
-  first big piece of kernel work, before Wi-Fi.
+- **Wi-Fi files.** `brcmfmac` needs `brcm/brcmfmac4329-sdio.bin`
+  (`linux-firmware-brcm`) and an nvram file `brcm/brcmfmac4329-sdio.txt`.
+  The nvram is board specific and is not shipped by linux-firmware; a
+  generic BCM4329 one (from ChromiumOS) was enough to start the chip and scan,
+  with a made-up MAC address. Put your own in `/lib/firmware/brcm/`.
 
 ## Boot chain
 
@@ -66,8 +71,13 @@ instead.
   [HTC-Leo-Revival-Project/linux](https://github.com/HTC-Leo-Revival-Project/linux)
   branch `winceclocks`, commit `1bf2945` (7.1.6). The modem of the phone used
   here answers `UNREGISTERED` to `PCOM_CLKCTL_RPC_ENABLE`, so every clock
-  failed on the older `17e4827`. Two patches on top: the USB controller as a
-  plain peripheral, and the device tree (USB clock 53, key matrix).
+  failed on the older `17e4827`. Patches on top: the USB controller as a
+  plain peripheral and the device tree (USB clock 53, key matrix), the touch
+  driver, the battery gauge driver, and the device tree for touch, battery
+  and Wi-Fi. The modem refuses `SET_RATE` for every clock: the UEFI sets the
+  microSD clock rate, and the Wi-Fi controller (`sdcc1`) runs on the rate the
+  modem leaves it. The clock numbers are the modem's own: SDC1 is 66 (card)
+  and 17 (bus), SDC2 is 67 and 16.
   `config-htc-leo.armv7` is the tree's `qsd8250_defconfig` merged with
   `config-additions`:
 
@@ -116,10 +126,11 @@ it.
 1. ~~Plain postmarketOS starts from the card and shows its console.~~ done
 2. ~~USB network.~~ done (telnet `172.16.42.1:23` from the debug shell)
 3. ~~Fixes to the nodes that are already there.~~ done (clocks, USB, keys)
-4. Touch (the downstream driver is `board-htcleo-ts.c` in the 2.6.32 kernels).
-5. Cheip OS on the software renderer; measure memory use.
-6. Battery and charging, Wi-Fi.
-7. Display driver, then GPU.
+4. ~~Touch~~ done (port of `board-htcleo-ts.c` from the 2.6.32 kernels).
+5. ~~Battery gauge, Wi-Fi scan.~~ done
+6. Cheip OS on the software renderer; measure memory use.
+7. Vibrator, charging, microSD init that sometimes fails at boot (`-110`).
+8. Display driver, then GPU.
 
 ## References
 

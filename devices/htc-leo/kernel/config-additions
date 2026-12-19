@@ -52,3 +52,7 @@ CONFIG_USB_CONFIGFS_ACM=y
 # keys: volume, call, home... (matrix keypad) and uinput for the initramfs
 CONFIG_KEYBOARD_HTC_QSD8250=y
 CONFIG_INPUT_UINPUT=y
+
+# touchscreen and battery gauge of the HD2
+CONFIG_TOUCHSCREEN_HTCLEO=y
+CONFIG_BATTERY_DS2746=y

@@ -1,0 +1,225 @@
+diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
+index 83392ed..88bd187 100644
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -169,6 +169,13 @@ config BATTERY_DS2781
+ 
+ 	  If you are unsure, say N.
+ 
++config BATTERY_DS2746
++	tristate "DS2746 minimal gas-gauge (HTC HD2)"
++	depends on I2C
++	help
++	  Minimal driver for the Maxim DS2746 found in the HTC HD2: reports
++	  voltage, current and an estimated capacity.
++
+ config BATTERY_DS2782
+ 	tristate "DS2782/DS2786 standalone gas-gauge"
+ 	depends on I2C
+diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
+index 7ee839d..85e80b1 100644
+--- a/drivers/power/supply/Makefile
++++ b/drivers/power/supply/Makefile
+@@ -30,6 +30,7 @@ obj-$(CONFIG_BATTERY_CW2015)	+= cw2015_battery.o
+ obj-$(CONFIG_BATTERY_DS2760)	+= ds2760_battery.o
+ obj-$(CONFIG_BATTERY_DS2780)	+= ds2780_battery.o
+ obj-$(CONFIG_BATTERY_DS2781)	+= ds2781_battery.o
++obj-$(CONFIG_BATTERY_DS2746)	+= ds2746_battery.o
+ obj-$(CONFIG_BATTERY_DS2782)	+= ds2782_battery.o
+ obj-$(CONFIG_BATTERY_GAUGE_LTC2941)	+= ltc2941-battery-gauge.o
+ obj-$(CONFIG_BATTERY_GOLDFISH)	+= goldfish_battery.o
+diff --git b/drivers/power/supply/ds2746_battery.c b/drivers/power/supply/ds2746_battery.c
+new file mode 100644
+index 0000000..373859b
+--- /dev/null
++++ b/drivers/power/supply/ds2746_battery.c
+@@ -0,0 +1,189 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Minimal Maxim DS2746 battery monitor driver (HTC HD2 / Leo).
++ *
++ * Reads the 12-bit voltage and current registers over I2C and exposes them
++ * as a power_supply "battery". Capacity is estimated from the open-circuit
++ * voltage with a piecewise linear Li-ion curve: it is only indicative.
++ * Charger control (GPIO 22/16, modem proc_comm) is not handled here.
++ */
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/power_supply.h>
++
++#define DS2746_STATUS	0x01
++#define DS2746_VOLT_MSB	0x0c
++#define DS2746_CUR_MSB	0x0e
++#define DS2746_ACR_MSB	0x10
++
++struct ds2746 {
++	struct i2c_client *client;
++	struct power_supply *psy;
++	u32 rsns_uohm;
++};
++
++static int ds2746_read16(struct ds2746 *d, u8 reg, s16 *val)
++{
++	u8 buf[2];
++	struct i2c_msg msgs[2] = {
++		{ .addr = d->client->addr, .flags = 0, .len = 1, .buf = &reg },
++		{ .addr = d->client->addr, .flags = I2C_M_RD, .len = 2, .buf = buf },
++	};
++	int ret = i2c_transfer(d->client->adapter, msgs, 2);
++
++	if (ret != 2)
++		return ret < 0 ? ret : -EIO;
++	*val = (s16)((buf[0] << 8) | buf[1]);
++	return 0;
++}
++
++/* Voltage register: 11 bits (sign + 10) left aligned, 4.88 mV per LSB (datasheet) */
++static int ds2746_voltage_uv(struct ds2746 *d, int *uv)
++{
++	s16 raw;
++	int ret = ds2746_read16(d, DS2746_VOLT_MSB, &raw);
++
++	if (ret)
++		return ret;
++	*uv = ((raw >> 5) * 4880);
++	return 0;
++}
++
++/* Current register: signed 16 bits, 1.5625 uV across the sense resistor per LSB (to be verified on hardware) */
++static int ds2746_current_ua(struct ds2746 *d, int *ua)
++{
++	s16 raw;
++	int ret = ds2746_read16(d, DS2746_CUR_MSB, &raw);
++
++	if (ret)
++		return ret;
++	/* raw * 1562.5 nV / rsns[uohm] * 1000 = uA */
++	*ua = div_s64((s64)raw * 1562500LL, d->rsns_uohm);
++	return 0;
++}
++
++static const struct { int uv; int pct; } curve[] = {
++	{ 3300000, 0 }, { 3500000, 5 }, { 3600000, 15 }, { 3700000, 40 },
++	{ 3800000, 60 }, { 3900000, 72 }, { 4000000, 83 }, { 4100000, 93 },
++	{ 4200000, 100 },
++};
++
++static int ds2746_capacity(int uv)
++{
++	int i;
++
++	if (uv <= curve[0].uv)
++		return 0;
++	for (i = 1; i < ARRAY_SIZE(curve); i++) {
++		if (uv <= curve[i].uv)
++			return curve[i - 1].pct + (curve[i].pct - curve[i - 1].pct) *
++				(uv - curve[i - 1].uv) / (curve[i].uv - curve[i - 1].uv);
++	}
++	return 100;
++}
++
++static int ds2746_get_property(struct power_supply *psy,
++			       enum power_supply_property psp,
++			       union power_supply_propval *val)
++{
++	struct ds2746 *d = power_supply_get_drvdata(psy);
++	int uv, ua, ret;
++
++	switch (psp) {
++	case POWER_SUPPLY_PROP_PRESENT:
++		val->intval = 1;
++		return 0;
++	case POWER_SUPPLY_PROP_TECHNOLOGY:
++		val->intval = POWER_SUPPLY_TECHNOLOGY_LION;
++		return 0;
++	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
++		ret = ds2746_voltage_uv(d, &uv);
++		val->intval = uv;
++		return ret;
++	case POWER_SUPPLY_PROP_CURRENT_NOW:
++		ret = ds2746_current_ua(d, &ua);
++		val->intval = ua;
++		return ret;
++	case POWER_SUPPLY_PROP_CAPACITY:
++		ret = ds2746_voltage_uv(d, &uv);
++		val->intval = ds2746_capacity(uv);
++		return ret;
++	case POWER_SUPPLY_PROP_STATUS:
++		ret = ds2746_current_ua(d, &ua);
++		if (ret)
++			return ret;
++		if (ua > 20000)
++			val->intval = POWER_SUPPLY_STATUS_CHARGING;
++		else if (ua < -5000)
++			val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
++		else
++			val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
++static const enum power_supply_property ds2746_props[] = {
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_PRESENT,
++	POWER_SUPPLY_PROP_TECHNOLOGY,
++	POWER_SUPPLY_PROP_VOLTAGE_NOW,
++	POWER_SUPPLY_PROP_CURRENT_NOW,
++	POWER_SUPPLY_PROP_CAPACITY,
++};
++
++static const struct power_supply_desc ds2746_desc = {
++	.name = "battery",
++	.type = POWER_SUPPLY_TYPE_BATTERY,
++	.properties = ds2746_props,
++	.num_properties = ARRAY_SIZE(ds2746_props),
++	.get_property = ds2746_get_property,
++};
++
++static int ds2746_probe(struct i2c_client *client)
++{
++	struct power_supply_config cfg = { };
++	struct ds2746 *d;
++	s16 raw;
++	int ret;
++
++	d = devm_kzalloc(&client->dev, sizeof(*d), GFP_KERNEL);
++	if (!d)
++		return -ENOMEM;
++	d->client = client;
++	d->rsns_uohm = 20000;
++	device_property_read_u32(&client->dev, "maxim,rsns-microohm", &d->rsns_uohm);
++	if (!d->rsns_uohm)
++		return -EINVAL;
++
++	ret = ds2746_read16(d, DS2746_VOLT_MSB, &raw);
++	if (ret)
++		return dev_err_probe(&client->dev, ret, "gauge not answering\n");
++	dev_info(&client->dev, "DS2746: raw voltage 0x%04x (%d mV)\n",
++		 (u16)raw, (raw >> 5) * 488 / 100);
++
++	cfg.drv_data = d;
++	cfg.fwnode = dev_fwnode(&client->dev);
++	d->psy = devm_power_supply_register(&client->dev, &ds2746_desc, &cfg);
++	return PTR_ERR_OR_ZERO(d->psy);
++}
++
++static const struct of_device_id ds2746_of_match[] = {
++	{ .compatible = "maxim,ds2746" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, ds2746_of_match);
++
++static struct i2c_driver ds2746_driver = {
++	.driver = {
++		.name = "ds2746-battery",
++		.of_match_table = ds2746_of_match,
++	},
++	.probe = ds2746_probe,
++};
++module_i2c_driver(ds2746_driver);
++
++MODULE_DESCRIPTION("Minimal Maxim DS2746 battery monitor");
++MODULE_LICENSE("GPL");
