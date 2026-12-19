@@ -31,6 +31,10 @@ jobs:
       # FemtoVG + software renderer: the software one is chosen at run time
       # when there is no /dev/dri/renderD128, as on the HD2
       CHEIP_FEATURES: device
+      # Scorpion core of the QSD8250: ARMv7-A with VFPv3 and NEON, no VFPv4.
+      # Code built for the Cortex-A7 died with "Illegal instruction"
+      CHEIP_CPUFLAGS: "-march=armv7-a -mfpu=neon -mfloat-abi=hard"
+      CHEIP_RUSTCPU: "-C target-feature=+neon,+vfp3"
     steps:
       - uses: actions/checkout@v4
       - name: Version

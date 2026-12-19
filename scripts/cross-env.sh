@@ -14,8 +14,10 @@ case "$CHEIP_ARCH" in
 	armv7)
 		T=armv7-alpine-linux-musleabihf
 		RTARGET=armv7-unknown-linux-musleabihf
-		CPUFLAGS="-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard"
-		RUSTCPU="-C target-cpu=cortex-a7 -C target-feature=+neon,+vfp4"
+		# CHEIP_CPUFLAGS / CHEIP_RUSTCPU: an older core than the Cortex-A7
+		# (HTC HD2, Scorpion: VFPv3 + NEON, no VFPv4) needs its own flags
+		CPUFLAGS="${CHEIP_CPUFLAGS:--mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard}"
+		RUSTCPU="${CHEIP_RUSTCPU:--C target-cpu=cortex-a7 -C target-feature=+neon,+vfp4}"
 		;;
 	aarch64)
 		T=aarch64-alpine-linux-musl
