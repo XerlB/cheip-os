@@ -835,6 +835,10 @@ case "${1:-}" in
 		rm -f /var/lib/cheip/ds-testing /var/lib/cheip/ds-booted /var/lib/cheip/oc-gpu-testing /var/lib/cheip/oc-gpu-booted
 		;;
 	i2cscan)
+		# A phone can opt out with /var/lib/cheip/no-i2cscan: on some
+		# controllers (HTC HD2) reading an address nobody answers locks the
+		# bus until the next boot, which kills the touchscreen
+		[ -e /var/lib/cheip/no-i2cscan ] && { echo "i2cscan: off on this phone"; exit 0; }
 		# read only: which addresses answer on every I2C bus (finding the
 		# light sensor); kept for the phone report
 		python3 - > /var/log/cheip-i2c.txt 2>&1 <<'PY' || true
