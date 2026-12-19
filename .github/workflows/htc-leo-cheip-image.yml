@@ -18,7 +18,6 @@ permissions:
   contents: read
 
 env:
-  CHEIP_APK_KEY: ${{ secrets.CHEIP_APK_KEY }}
   # Debug phase: first password of the "cheip" user (SSH over USB only)
   PMOS_PASSWORD: cheip
 
@@ -104,22 +103,8 @@ jobs:
           echo "WORK=$(pmbootstrap config work)" >> "$GITHUB_ENV"
           echo "APORTS=$(pmbootstrap config aports)" >> "$GITHUB_ENV"
 
-      - name: Signing key
-        run: |
-          mkdir -p "$WORK/config_abuild" "$WORK/config_apk_keys"
-          if [ -z "$CHEIP_APK_KEY" ]; then
-            echo "::warning::CHEIP_APK_KEY missing: throwaway key (test build)"
-            openssl genrsa -out /tmp/tmp.rsa 2048
-            openssl rsa -in /tmp/tmp.rsa -pubout -out keys/cheip-os.rsa.pub
-            CHEIP_APK_KEY="$(cat /tmp/tmp.rsa)"
-          fi
-          printf '%s\n' "$CHEIP_APK_KEY" > "$WORK/config_abuild/cheip-os.rsa"
-          cp keys/cheip-os.rsa.pub "$WORK/config_abuild/cheip-os.rsa.pub"
-          cp keys/cheip-os.rsa.pub "$WORK/config_apk_keys/cheip-os.rsa.pub"
-          echo 'PACKAGER_PRIVKEY="/home/pmos/.abuild/cheip-os.rsa"' > "$WORK/config_abuild/abuild.conf"
-          chmod 600 "$WORK/config_abuild/cheip-os.rsa"
-          sudo chown -R 12345:12345 "$WORK/config_abuild"
-
+      # Packages are signed with the key pmbootstrap made for this run. The
+      # custom key of the Lumia release made "apk index" answer BAD signature.
       - name: Our kernel and device package (quiet boot)
         run: |
           # the old downstream packages with the same names sit in "archived"
@@ -205,6 +190,7 @@ jobs:
 
       # saved even when a later step fails: the kernel takes 20 minutes
       - name: Keep ccache
+        if: always()
         uses: actions/cache/save@v4
         with:
           path: ${{ env.WORK }}/cache_ccache_armv7
