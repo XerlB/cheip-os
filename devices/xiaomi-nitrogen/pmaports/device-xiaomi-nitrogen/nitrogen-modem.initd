@@ -1,5 +1,5 @@
 #!/sbin/openrc-run
-description="Mi MAX 3 modem: stand-in network port, radio on when the SIM is ready"
+description="Mi MAX 3 modem: carrier profile, data path up, radio on when the SIM is ready"
 
 command=/usr/libexec/cheip/nitrogen-modem-watch
 command_background=true
@@ -16,9 +16,22 @@ depend() {
 	before modemmanager networkmanager
 }
 
-# Before ModemManager starts, so that it finds the port in its first scan
+# Before ModemManager starts, so that it finds the port in its first scan.
+# The data path (rmnet_ipa0, module ipa2_lite) is the modem's network port.
+# Only when it is missing (module off or not loaded) an empty "dummy"
+# interface stands in, so that the modem still shows up for SIM, network and
+# SMS. A stand-in next to the real port would be picked instead of it.
 start_pre() {
-	[ -e /sys/class/net/mmstub0 ] || ip link add mmstub0 type dummy || return 1
+	n=0
+	while [ ! -e /sys/class/net/rmnet_ipa0 ] && [ $n -lt 15 ]; do
+		sleep 1
+		n=$((n + 1))
+	done
+	if [ -e /sys/class/net/rmnet_ipa0 ]; then
+		ip link del mmstub0 2>/dev/null || true
+	else
+		[ -e /sys/class/net/mmstub0 ] || ip link add mmstub0 type dummy || return 1
+	fi
 	udevadm settle -t 5 || true
 }
 

@@ -1,25 +1,68 @@
 #!/bin/sh
 # ModemManager leaves a modem "disabled" (radio off) until somebody enables
-# it, and without mobile data nothing here would: no network, no SMS. Enable
-# it whenever it is ready, except in airplane mode (flag of cheip-airplane).
-# Nothing happens without a SIM (state "failed") or before its PIN ("locked").
+# it: no network, no SMS, no mobile data. Enable it whenever it is ready,
+# except in airplane mode (flag of cheip-airplane). Nothing happens without a
+# SIM (state "failed") or before its PIN ("locked").
 #
-# Free's network drops this phone off LTE about 1-2 minutes after it
-# registered (no voice-over-LTE here) and then it stays "searching" (on a
-# network that refuses it) until the radio is restarted. Switching the radio
-# off and on registers it again within ~10 s and needs no PIN. So: searching
-# for 15 s in a row (3 checks, 5 s apart) -> one radio off/on, at most every 40 s.
+# Two things the modem needs from this script:
+#
+# 1. Its carrier profile. Out of the box it runs "ROW_Commercial", which wants
+#    voice over IMS and an EPS-only attach. Nothing here answers IMS, and
+#    Free's network then detaches the phone every ~10 s (EMM causes 7, 9 and
+#    10) and it ends up on a 3G network that refuses it. The generic profile
+#    "CUST_SW_DEFAULT" attaches for voice and data together and the phone
+#    then stays on 4G. The choice is lost when the modem restarts (rmtfs is
+#    read-only), so it is checked every 30 s and set again if needed.
+# 2. The network interface of the data path (rmnet_ipa0) must be up for
+#    ModemManager to open a data connection on it.
+#
+# Fallback: if the modem still stays "searching" for 15 s in a row (3 checks,
+# 5 s apart), switch the radio off and on (no PIN needed), at most every 40 s.
 FLAG=/var/lib/cheip/airplane
 last=
 bad=0
 cooldown=0
+tick=0
+
+# Activate the "CUST_SW_DEFAULT" modem profile when another one is active.
+# A modem that is already running may have fallen to 3G meanwhile (and stays
+# there): one radio off/on sends it back to look for 4G.
+set_profile() {
+	id=$(qmicli -d qrtr://0 --pdc-list-configs=software 2>/dev/null |
+		awk '/Description:/ {d=$2} /Status:/ {s=$2} /ID:/ {if (d == "CUST_SW_DEFAULT" && s == "Inactive") print $2}')
+	if [ -n "$id" ]; then
+		echo "$(date '+%F %T') modem: profile CUST_SW_DEFAULT"
+		qmicli -d qrtr://0 --pdc-activate-config="software,$id" >/dev/null 2>&1
+		case "$state" in
+			enabled|searching|registered|connecting|connected)
+				mmcli -m any --set-power-state-low >/dev/null 2>&1
+				sleep 4
+				mmcli -m any --set-power-state-on >/dev/null 2>&1 ;;
+		esac
+	fi
+}
+
+# Bring the data path interface up (flag IFF_UP = 1)
+data_up() {
+	f=/sys/class/net/rmnet_ipa0/flags
+	[ -e "$f" ] || return 0
+	[ $(($(cat "$f") & 1)) -eq 0 ] && ip link set rmnet_ipa0 up
+}
+
 while true; do
 	info=$(mmcli -m any -K 2>/dev/null)
 	state=$(printf '%s\n' "$info" | sed -n 's/^modem\.generic\.state  *: *//p')
 	power=$(printf '%s\n' "$info" | sed -n 's/^modem\.generic\.power-state  *: *//p')
 	if [ "$state" != "$last" ]; then
 		echo "$(date '+%F %T') modem: ${state:-not found}"
+		[ -z "$last" ] && tick=0
 		last=$state
+	fi
+	if [ -n "$state" ]; then
+		# right away when the modem shows up, then every 30 s
+		[ $((tick % 6)) -eq 0 ] && set_profile
+		data_up
+		tick=$((tick + 1))
 	fi
 	if [ -e "$FLAG" ]; then
 		case "$state" in

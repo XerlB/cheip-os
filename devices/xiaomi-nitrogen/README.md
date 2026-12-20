@@ -8,13 +8,13 @@ sdm660-mainline kernel plus the patches in `kernel/`.
 | Works (tried on the phone) | Not working or not possible yet |
 |---|---|
 | Screen, touch, GPU, Wi-Fi (2.4 GHz connect, internet) | 5 GHz Wi-Fi (not seen yet) |
-| Charging, battery level, USB, storage | Calls, mobile data (Free's 4G is voice-over-4G only) |
+| Charging, battery level, USB, storage | Calls (Free's 4G is voice-over-4G only; no call audio path) |
 | Loudspeaker, earpiece, headphones (plug detection, tone in both ears), main microphone | |
 | Rear and front cameras: photos, flash, video with sound | Depth camera (so no Portrait mode) |
 | Auto-rotate, flashlight, power and volume keys, vibration | Fingerprint reader (a Goodix one here; only a closed, signed TrustZone app can talk to it, so Linux cannot read it) |
 | Automatic sleep, date kept across restarts, CPU frequency scaling | FM radio (no Linux driver for the tuner, no sound path to the audio chip; not tried on the phone) |
 | GPS outdoors | |
-| Bluetooth (scan), modem, SIM, SMS send and receive (Free, France; see Modem) | |
+| Bluetooth (scan), modem, SIM, SMS send and receive, mobile data (Free, France, 4G; see Modem) | |
 
 **Not tested:** headset microphone, Bluetooth pairing and audio, SD card.
 Autofocus was only checked at one distance (25 cm).
@@ -143,28 +143,35 @@ The modem boots and offers its phone, SIM, data and GPS services over QRTR
 (checked with `qmicli`). Tried with a Free (France) SIM in tray position 1:
 the PIN, registration on LTE (band 1) and SMS work.
 
-- ModemManager insists on a network port, and Linux has none for this chip.
-  `nitrogen-modem` gives it an empty dummy interface (`mmstub0`) so that the
-  modem shows up for SIM PIN, network registration, signal and SMS.
-  Without a SIM it shows as "failed, sim-missing" (checked).
-- Insert the SIM with the phone off (the slot is chosen at start).
+- Without a SIM the modem shows as "failed, sim-missing" (checked). Insert
+  the SIM with the phone off (the slot is chosen at start).
 - The chip's IPA block is version 2.6L; the Linux `ipa` driver starts at 3.0.
-  Patches 0042-0053 add the small `ipa2_lite` module. It only does what the
-  modem needs at start (the modem crashed about two minutes after registering
-  without it): it answers the modem's QMI requests. It does not carry mobile
-  data, so mobile data is still not working. Parameters (module options):
-  `enable`, `debug` (log of the QMI messages, on for now), `qmi_answer`,
-  `qmi_notify`, `clk_mhz`, `global_flt`.
-- Free's network drops this phone about a minute after it registers
-  (reason: the phone has no voice-over-LTE, so Free refuses its combined
-  attach), and the modem then stays "searching" until its radio is restarted.
-  `nitrogen-modem-watch` restarts the radio (`mmcli --set-power-state-low`
-  and back on, no PIN needed) after 15 seconds of searching: the phone is
-  back on 4G within about 20 seconds and is on the network about 70-80% of
-  the time. SMS goes out in those windows (the Messages app tries again by
-  itself, shell pull request).
+  Patches 0042-0053 add the small `ipa2_lite` module. It answers the modem's
+  QMI requests at start (the modem crashed about two minutes after
+  registering without it) and carries the data: it is the network port
+  `rmnet_ipa0` that ModemManager uses (it then makes `qmapmux0.0`). Module
+  options: `enable`, `debug` (log of the QMI messages and packets, off by
+  default), `qmi_answer`, `qmi_notify`, `clk_mhz`, `global_flt`.
+  If the module is off, `nitrogen-modem` makes an empty dummy interface
+  (`mmstub0`) so that the modem still shows up for SIM PIN, registration,
+  signal and SMS.
+- Mobile data (Free, APN `free`, 4G): works. Tested by hand (60 and 300
+  pings, 1300-byte packets both ways, no loss) and through NetworkManager
+  (connection "Mobile data", the shell makes it from the SIM's operator code):
+  default route, DNS, stable. Not tested: long downloads, other operators.
+- The modem's carrier profile. Out of the box the modem runs
+  "ROW_Commercial": voice over IMS and an EPS-only attach. Nothing here
+  answers IMS, so Free's network detached the phone every ~10 s (EMM causes
+  7, 9, 10) and it fell to a 3G network that refuses it. The profile
+  "CUST_SW_DEFAULT" (generic, voice and data attach together) keeps the phone
+  on 4G. `nitrogen-modem-watch` activates it with `qmicli --pdc-activate-config`
+  when the modem shows up and every 30 s (the choice is lost when the modem
+  restarts, because `rmtfs` is read-only), and sends the radio off and on
+  once after the change. It also brings `rmnet_ipa0` up. As a last resort it
+  still restarts the radio after 15 seconds of "searching".
 - Calls: not working. There is no call audio path for this chip in Linux, and
-  where 2G/3G are gone calls also need VoLTE.
+  Free has no 2G/3G voice left, so calls also need VoLTE (the modem has IMS
+  services; nothing on the phone answers them).
 - `rmtfs` runs read-only (postmarketOS default): the modem's partitions are
   never written, so what the modem saves itself is lost at restart.
 

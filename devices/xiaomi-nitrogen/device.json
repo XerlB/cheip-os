@@ -31,13 +31,15 @@
     "infrared",
     "headphone-jack",
     "cpufreq",
-    "sms"
+    "modem",
+    "sms",
+    "mobile-data"
   ],
   "missing": [
-    "modem",
+    "calls",
     "fingerprint",
     "fm-radio"
   ],
   "install": "fastboot",
-  "notes": "Cheip OS starts by itself from the boot partition, root filesystem on userdata. Skia on the Adreno 509. CPU frequency scaling works (OSM driver patches). SMS works on a Free SIM (the modem is restarted by a watcher when the network drops it); calls and mobile data do not. Wi-Fi works on 2.4 GHz (5 GHz not seen yet). The TV remote (infrared) and the headphone jack work. See README.md."
+  "notes": "Cheip OS starts by itself from the boot partition, root filesystem on userdata. Skia on the Adreno 509. CPU frequency scaling works (OSM driver patches). SMS and 4G mobile data work on a Free SIM (a watcher sets the modem's carrier profile and brings the data interface up); calls do not. Wi-Fi works on 2.4 GHz (5 GHz not seen yet). The TV remote (infrared) and the headphone jack work. See README.md."
 }
