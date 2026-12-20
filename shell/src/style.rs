@@ -94,7 +94,9 @@ fn full_wallpaper(wp: i32, win: (u32, u32)) -> slint::Image {
     }
     let img = image::load_from_memory_with_format(WP_FILES[wp as usize], image::ImageFormat::Jpeg)
         .map(|i| {
-            let mut i = i.to_rgba8();
+            // RGB with no alpha: the software renderer then knows the picture
+            // hides what is under it and copies it, instead of blending
+            let mut i = i.to_rgb8();
             let (w, h) = i.dimensions();
             let (ww, wh) = win;
             if ww > 0 && wh > 0 {
@@ -105,7 +107,7 @@ fn full_wallpaper(wp: i32, win: (u32, u32)) -> slint::Image {
                 }
             }
             let (w, h) = i.dimensions();
-            slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(i.as_raw(), w, h))
+            slint::Image::from_rgb8(slint::SharedPixelBuffer::<slint::Rgb8Pixel>::clone_from_slice(i.as_raw(), w, h))
         })
         .unwrap_or_default();
     // the old one is dropped here: one full wallpaper in memory, not eleven
@@ -173,11 +175,11 @@ pub fn blurred(img: &slint::Image) -> Option<slint::Image> {
             }
         }
     }
-    let mut out = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(bw as u32, bh as u32);
+    let mut out = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(bw as u32, bh as u32);
     for (d, c) in out.make_mut_slice().iter_mut().zip(a.iter()) {
-        *d = slint::Rgba8Pixel { r: c[0] as u8, g: c[1] as u8, b: c[2] as u8, a: 255 };
+        *d = slint::Rgb8Pixel { r: c[0] as u8, g: c[1] as u8, b: c[2] as u8 };
     }
-    Some(slint::Image::from_rgba8(out))
+    Some(slint::Image::from_rgb8(out))
 }
 
 pub fn wallpaper_light(ui: &AppWindow, wp: i32) -> bool {
