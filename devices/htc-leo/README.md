@@ -20,6 +20,7 @@ Tested on a phone in December 2026 (initramfs debug shell, telnet over USB).
 | USB device (NCM) | works | host sees `18d1:d001`, phone is `172.16.42.1`; needs USB clock 53 and no VBUS detection (patches 0001, 0002) |
 | Keys | works | power/hangup (same key), volume, call, windows, home, back |
 | Key backlight, flash LED | works | |
+| LCD backlight | driver written, not tried yet | microp chip on I2C (patches 0008, 0009): 10 levels and a real screen-off; checked by hand with `i2cw` before |
 | Framebuffer / screen | works | the one the UEFI leaves on screen (simpledrm); the MDP keeps scanning it as long as clock 9 stays on (patch 0007) |
 | Vibrator | works | `gpio-vibrator`; the pin needs its pinctrl state (modem TLMM configuration), without it nothing vibrates |
 | Display driver (MDP) | **no driver** | not needed to show the framebuffer; a real one would give vsync, rotation and a real screen-off |
@@ -75,7 +76,8 @@ instead.
   failed on the older `17e4827`. Patches on top: the USB controller as a
   plain peripheral and the device tree (USB clock 53, key matrix), the touch
   driver, the battery gauge driver, and the device tree for touch, battery
-  and Wi-Fi, the I2C bus recovery, and the display clock (patch 0007: clock 9
+  and Wi-Fi, the I2C bus recovery, the LCD backlight driver (0008, 0009) and
+  the display clock (patch 0007: clock 9
   is the MDP, the I2C driver used to switch it off after every transfer and
   the panel went black; the clock provider now takes
   `qcom,critical-clk-ids`). The modem refuses `SET_RATE` for every clock: the UEFI sets the
@@ -95,7 +97,7 @@ instead.
   SSH on the USB cable only (172.16.42.1), `no-i2cscan`, Broadcom firmware
   dependency, and no over-the-air repository for now.
 - `kernel/pending/`: patches written and built but not tried on the phone yet
-  (microp backlight).
+  (none for now).
 - `.github/workflows/htc-leo-image.yml` (fork only, not part of a pull
   request): builds plain postmarketOS, artifact `htc-leo-image`: a GPT
   card image with `EFI/BOOT/BOOTARM.EFI` (systemd-boot), the kernel and the
@@ -127,9 +129,10 @@ ssh cheip@172.16.42.1      # password "cheip", on the USB cable only
 - A screenshot is the UEFI framebuffer: `mmap` of `/dev/mem` at `0x02a00000`,
   480x800 XRGB8888, 1 536 000 bytes.
 - The screen "black" at rest was not the shell: it was the MDP clock being
-  switched off (patch 0007). The shell's own screen-off still only clears the
-  plane: the backlight is switched by the microp chip, which Linux does not
-  drive yet, so the panel stays lit.
+  switched off (patch 0007). Before patch 0008 the shell's screen-off only
+  cleared the plane: the backlight is switched by the microp chip, which Linux
+  did not drive, so the panel stayed lit. With the driver the shell finds
+  `/sys/class/backlight/htcleo-microp` and switches it off and dims it.
 
 The interface is drawn by the CPU: with no `/dev/dri/renderD128` the Cheip
 session picks `linuxkms-software` by itself.

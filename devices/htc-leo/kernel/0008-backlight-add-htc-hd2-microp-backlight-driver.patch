@@ -35,7 +35,7 @@ automatic mode. The bootloader leaves the chip running, so there is no reset.
  obj-$(CONFIG_BACKLIGHT_HP700)		+= jornada720_bl.o
 --- /dev/null
 +++ b/drivers/video/backlight/htcleo_microp_bl.c
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,131 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Backlight of the HTC HD2 (Leo): the LCD backlight is switched and dimmed by
@@ -64,7 +64,8 @@ automatic mode. The bootloader leaves the chip running, so there is no reset.
 +#define MICROP_WCMD_BL_EN		0x26
 +
 +#define LEO_BL_MAX_LEVEL		9
-+#define LEO_BL_DEFAULT_LEVEL		LEO_BL_MAX_LEVEL
++/* what user space sees: 0..255, any value above 0 is at least level 1 */
++#define LEO_BL_USER_MAX			255
 +
 +struct leo_bl {
 +	struct i2c_client *client;
@@ -88,7 +89,7 @@ automatic mode. The bootloader leaves the chip running, so there is no reset.
 +static int leo_bl_update_status(struct backlight_device *bd)
 +{
 +	struct leo_bl *bl = bl_get_data(bd);
-+	int level = min(backlight_get_brightness(bd), LEO_BL_MAX_LEVEL);
++	int level = DIV_ROUND_UP(backlight_get_brightness(bd) * LEO_BL_MAX_LEVEL, LEO_BL_USER_MAX);
 +	u8 data[2];
 +	int ret;
 +
@@ -101,7 +102,7 @@ automatic mode. The bootloader leaves the chip running, so there is no reset.
 +		bl->manual = true;
 +	}
 +
-+	data[0] = max(level, 0) << 4;
++	data[0] = level << 4;
 +	ret = leo_bl_write(bl->client, MICROP_WCMD_LCM_BL_MANU_CTL, data, 1);
 +	if (ret)
 +		return ret;
@@ -131,8 +132,8 @@ automatic mode. The bootloader leaves the chip running, so there is no reset.
 +	bl->client = client;
 +
 +	props.type = BACKLIGHT_RAW;
-+	props.max_brightness = LEO_BL_MAX_LEVEL;
-+	props.brightness = LEO_BL_DEFAULT_LEVEL;
++	props.max_brightness = LEO_BL_USER_MAX;
++	props.brightness = LEO_BL_USER_MAX;
 +	props.power = BACKLIGHT_POWER_ON;
 +
 +	bd = devm_backlight_device_register(dev, "htcleo-microp", dev, bl,
@@ -144,7 +145,7 @@ automatic mode. The bootloader leaves the chip running, so there is no reset.
 +	if (backlight_update_status(bd))
 +		dev_warn(dev, "microp did not answer; backlight left as the bootloader set it\n");
 +	else
-+		dev_info(dev, "backlight ready (level %d of %d)\n", props.brightness, LEO_BL_MAX_LEVEL);
++		dev_info(dev, "backlight ready (%d of %d)\n", props.brightness, LEO_BL_USER_MAX);
 +
 +	return 0;
 +}
