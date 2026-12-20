@@ -5,9 +5,9 @@ seen by Linux (448 MB T8585; 576 MB on the T-Mobile US model), Adreno 200,
 4.3" 480x800, microSD.
 
 **Work in progress: the plain postmarketOS image and the Cheip OS image both
-build and start on a real phone. The Cheip shell runs (software renderer) and
-shows its welcome screen; the picture reaches the screen with tearing bands
-and the screen goes black when the shell turns it off. See "Cheip OS image".**
+build and start on a real phone. The Cheip shell runs (software renderer), its
+welcome screen is on the panel from the first second and touch works. See
+"Cheip OS image".**
 
 ## Where it stands
 
@@ -20,9 +20,9 @@ Tested on a phone in December 2026 (initramfs debug shell, telnet over USB).
 | USB device (NCM) | works | host sees `18d1:d001`, phone is `172.16.42.1`; needs USB clock 53 and no VBUS detection (patches 0001, 0002) |
 | Keys | works | power/hangup (same key), volume, call, windows, home, back |
 | Key backlight, flash LED | works | |
-| Framebuffer | works | the one the UEFI leaves on screen (simpledrm), colours checked |
+| Framebuffer / screen | works | the one the UEFI leaves on screen (simpledrm); the MDP keeps scanning it as long as clock 9 stays on (patch 0007) |
 | Vibrator | works | `gpio-vibrator`; the pin needs its pinctrl state (modem TLMM configuration), without it nothing vibrates |
-| Display driver (MDP) | **no driver** | |
+| Display driver (MDP) | **no driver** | not needed to show the framebuffer; a real one would give vsync, rotation and a real screen-off |
 | GPU (Adreno 200) | **no node** | `drm/msm` has an A200 entry, nothing wires it to this SoC |
 | Touch | works | `htcleo-ts` driver (patch 0003), I2C 0x15, one and two fingers, scaled to 480x800 |
 | Wi-Fi (BCM4329) | works | scan checked, no connection tried; needs firmware and nvram files that are **not** in this repository (see below) |
@@ -75,7 +75,10 @@ instead.
   failed on the older `17e4827`. Patches on top: the USB controller as a
   plain peripheral and the device tree (USB clock 53, key matrix), the touch
   driver, the battery gauge driver, and the device tree for touch, battery
-  and Wi-Fi. The modem refuses `SET_RATE` for every clock: the UEFI sets the
+  and Wi-Fi, the I2C bus recovery, and the display clock (patch 0007: clock 9
+  is the MDP, the I2C driver used to switch it off after every transfer and
+  the panel went black; the clock provider now takes
+  `qcom,critical-clk-ids`). The modem refuses `SET_RATE` for every clock: the UEFI sets the
   microSD clock rate, and the Wi-Fi controller (`sdcc1`) runs on the rate the
   modem leaves it. The clock numbers are the modem's own: SDC1 is 66 (card)
   and 17 (bus), SDC2 is 67 and 16.
@@ -123,8 +126,9 @@ ssh cheip@172.16.42.1      # password "cheip", on the USB cable only
   brings the bus back.
 - A screenshot is the UEFI framebuffer: `mmap` of `/dev/mem` at `0x02a00000`,
   480x800 XRGB8888, 1 536 000 bytes.
-- The screen "black" at rest is the shell's screen-off: simpledrm clears the
-  plane. The backlight is switched by the microp chip, which Linux does not
+- The screen "black" at rest was not the shell: it was the MDP clock being
+  switched off (patch 0007). The shell's own screen-off still only clears the
+  plane: the backlight is switched by the microp chip, which Linux does not
   drive yet, so the panel stays lit.
 
 The interface is drawn by the CPU: with no `/dev/dri/renderD128` the Cheip

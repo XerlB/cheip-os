@@ -1,0 +1,46 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] clk, dts: htc-leo: never switch off the MDP clock (clock 9)
+
+Clock 9 of the modem's clock regime is the MDP, the display engine, but the
+device tree gave it to the I2C controller as its "core" clock. The I2C
+driver switches its clock on for every transfer and off afterwards, so the
+display engine was left without a clock whenever the bus was idle: the
+panel stayed black, and only showed pieces of the picture while the
+touchscreen was being read.
+
+Add a "qcom,critical-clk-ids" property to the PCOM clock provider: the
+clocks listed in it are registered CLK_IS_CRITICAL, so the framework turns
+them on at boot and never off. Use it for clock 9 on the HD2.
+
+Tested on the phone: the screen shows the shell from the first second.
+---
+--- a/drivers/clk/qcom/clks-qsd8250.c
++++ b/drivers/clk/qcom/clks-qsd8250.c
+@@ -150,6 +150,16 @@
+         init->flags = 0;
+         init->num_parents = 0;
+ 
++        /* clocks the board never wants switched off (see qcom,critical-clk-ids) */
++        {
++            u32 crit;
++            int k, ncrit = of_property_count_u32_elems(np, "qcom,critical-clk-ids");
++
++            for (k = 0; k < ncrit; k++)
++                if (!of_property_read_u32_index(np, "qcom,critical-clk-ids", k, &crit) && crit == id)
++                    init->flags |= CLK_IS_CRITICAL;
++        }
++
+         clk->hw.init = init;
+         dev_info(pcom_clk_dev, "Registering clock ID %u\n", id);
+ 
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -218,6 +218,8 @@
+ 	&qsd8250_clk {
+ 		status = "okay";
+     	qcom,clk-ids = <9 67 16 36 37 52 78 80 53 66 17>; // 0 1 2 3 4 5 6 7 8 9=SDC1 card 10=SDC1 bus
++		/* 9 is the MDP (display) clock: the i2c driver also takes it, never let it be switched off */
++		qcom,critical-clk-ids = <9>;
+ 	};
+ 
+ 	&i2c0 {
