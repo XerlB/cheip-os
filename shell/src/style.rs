@@ -77,45 +77,41 @@ const WP_FILES: [&[u8]; 11] = [
 
 thread_local! {
     /// the chosen wallpaper and its blurred copy, kept while it stays chosen
-    static FULL: RefCell<(i32, slint::Image)> = RefCell::new((-1, slint::Image::default()));
+    static FULL: RefCell<(i32, (u32, u32), slint::Image)> = RefCell::new((-1, (0, 0), slint::Image::default()));
     static FULL_BLUR: RefCell<(i32, slint::Image)> = RefCell::new((-1, slint::Image::default()));
 }
 
-fn full_wallpaper(wp: i32) -> slint::Image {
+/// The wallpaper, decoded once. The software renderer (phones with no GPU)
+/// scales an image again on every frame it draws, over the whole screen, and
+/// that was a third of the time of a frame on the HD2. So when the picture is
+/// clearly bigger than the screen needs (`win` is the screen in pixels), it
+/// is scaled once here to the size `image-fit: cover` would give it, and
+/// drawn one to one afterwards. Smaller pictures and big screens are untouched.
+fn full_wallpaper(wp: i32, win: (u32, u32)) -> slint::Image {
     let wp = wp.clamp(0, WP_FILES.len() as i32 - 1);
-    if let Some(img) = FULL.with(|c| (c.borrow().0 == wp).then(|| c.borrow().1.clone())) {
+    if let Some(img) = FULL.with(|c| (c.borrow().0 == wp && c.borrow().1 == win).then(|| c.borrow().2.clone())) {
         return img;
     }
     let img = image::load_from_memory_with_format(WP_FILES[wp as usize], image::ImageFormat::Jpeg)
         .map(|i| {
-            let i = i.to_rgba8();
+            let mut i = i.to_rgba8();
+            let (w, h) = i.dimensions();
+            let (ww, wh) = win;
+            if ww > 0 && wh > 0 {
+                let k = (ww as f32 / w as f32).max(wh as f32 / h as f32);
+                if k < 0.8 {
+                    let (nw, nh) = (((w as f32 * k).ceil() as u32).max(ww), ((h as f32 * k).ceil() as u32).max(wh));
+                    i = image::imageops::resize(&i, nw, nh, image::imageops::FilterType::Triangle);
+                }
+            }
             let (w, h) = i.dimensions();
             slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(i.as_raw(), w, h))
         })
         .unwrap_or_default();
     // the old one is dropped here: one full wallpaper in memory, not eleven
-    FULL.with(|c| *c.borrow_mut() = (wp, img.clone()));
+    FULL.with(|c| *c.borrow_mut() = (wp, win, img.clone()));
     img
 }
-
-/// Luminosita media della parte alta dell'immagine
-fn is_light(img: &slint::Image) -> bool {
-    let Some(buf) = img.to_rgba8() else { return false };
-    let (w, h) = (buf.width() as usize, buf.height() as usize);
-    let px = buf.as_slice();
-    let (mut sum, mut n) = (0f64, 0f64);
-    for y in (0..h * 2 / 5).step_by(8) {
-        for x in (0..w).step_by(8) {
-            let p = px[y * w + x];
-            sum += 0.2126 * p.r as f64 + 0.7152 * p.g as f64 + 0.0722 * p.b as f64;
-            n += 1.0;
-        }
-    }
-    n > 0.0 && sum / n > 150.0
-}
-
-/// The wallpaper blurred, for glass layers (PIN pad, sheets): sampled down to
-/// 144 x 256 and blurred there, once per wallpaper change
 pub fn blurred(img: &slint::Image) -> Option<slint::Image> {
     let buf = img.to_rgba8()?;
     let (w, h) = (buf.width() as usize, buf.height() as usize);
@@ -336,7 +332,8 @@ pub fn apply(ui: &AppWindow, dark: bool, wp: i32, palette: i32, kind: i32) {
     let on_wp = scheme(src, if amoled { 1 } else { kind }, !light);
     let g = ui.global::<Style>();
     g.set_wp_light(light);
-    let full = full_wallpaper(wp);
+    let size = ui.window().size();
+    let full = full_wallpaper(wp, (size.width, size.height));
     if FULL_BLUR.with(|c| c.borrow().0 != wp) {
         if let Some(b) = blurred(&full) {
             FULL_BLUR.with(|c| *c.borrow_mut() = (wp, b));
