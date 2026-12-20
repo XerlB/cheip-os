@@ -1,0 +1,86 @@
+name: Mi MAX 3 panel module
+
+# Quick loop for the drivers: builds the panel and touchscreen modules and the device tree
+# against the same kernel source and config as the boot image (a few
+# minutes instead of an hour). The .ko is loaded into the running phone.
+on:
+  workflow_dispatch:
+  push:
+    branches: [port/xiaomi-nitrogen]
+    paths: ["devices/xiaomi-nitrogen/kernel/**", ".github/workflows/nitrogen-module.yml"]
+
+jobs:
+  module:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang lld llvm bc bison flex libssl-dev libelf-dev dwarves
+      - uses: actions/cache@v4
+        with:
+          path: kernel.tar.gz
+          key: kernel-sdm660-v7.2.15
+          restore-keys: kernel-sdm660-
+      - name: Kernel source, patches, config
+        run: |
+          git clone -q --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmaports.git pmaports
+          PK=pmaports/device/testing/linux-postmarketos-qcom-sdm660
+          TAG="$(sed -n 's/^pkgver=//p' $PK/APKBUILD | head -1)-sdm660"
+          [ -s kernel.tar.gz ] && gzip -t kernel.tar.gz || curl -fsSL --retry 8 --retry-delay 60 --retry-all-errors -o kernel.tar.gz "https://github.com/sdm660-mainline/linux/archive/refs/tags/v$TAG.tar.gz"
+          mkdir ksrc && tar -xzf kernel.tar.gz -C ksrc --strip-components=1
+          cd ksrc
+          for p in ../devices/xiaomi-nitrogen/kernel/*.patch; do patch -p1 < "$p"; done
+          cp ../$PK/config-postmarketos-qcom-sdm660.aarch64 .config
+          cat ../devices/xiaomi-nitrogen/kernel/config-additions >> .config
+          make ARCH=arm64 LLVM=1 olddefconfig
+          grep -E "DRM_PANEL_TIANMA|CONFIG_CFI=|MODVERSIONS|LOCALVERSION=" .config
+          echo "--- cpufreq config"; grep -E "CPU_FREQ|CPUFREQ|SDM_CPU_OSM|CONFIG_PM_OPP|COMMON_CLK_QCOM|ENERGY_MODEL|CONFIG_DEBUG_FS=" .config
+      - name: Build the modules and the device tree
+        working-directory: ksrc
+        run: |
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/gpu/drm/panel modules 2>&1 | tail -20
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/input/touchscreen modules 2>&1 | tail -20
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/power/supply modules 2>&1 | tail -20
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/iio/adc modules 2>&1 | tail -20
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" qcom/sdm636-xiaomi-nitrogen.dtb 2>&1 | tail -20
+          # CPU clock (OSM) driver: built in. First this one file with extra warnings, then the whole directory
+          make ARCH=arm64 LLVM=1 W=1 -j"$(nproc)" drivers/clk/qcom/clk-cpu-osm-sdm660.o 2>&1 | tail -40
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" drivers/clk/qcom/ 2>&1 | tail -15
+          ls -la drivers/clk/qcom/clk-cpu-osm-sdm660.o arch/arm64/boot/dts/qcom/sdm636-xiaomi-nitrogen.dtb
+          strings drivers/clk/qcom/clk-cpu-osm-sdm660.o | grep -E "sdm660_cpu_osm|max_khz|clk_cpu_osm" | head
+          echo "--- object files of the directory"; ls drivers/clk/qcom/*osm*
+          scripts/dtc/dtc -I dtb -O dts arch/arm64/boot/dts/qcom/sdm636-xiaomi-nitrogen.dtb 2>/dev/null | grep -A12 "clock-controller@179c0000 {" | head -20 || true
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/i2c/busses modules 2>&1 | tail -5
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/media/rc modules 2>&1 | tail -5
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/media/platform/qcom/camss modules 2>&1 | tail -5
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=sound/soc/codecs modules 2>&1 | tail -8
+          mkdir -p ../out/extra
+          cp sound/soc/codecs/snd-soc-tas2557.ko ../out/extra/
+          cp drivers/media/platform/qcom/camss/qcom-camss.ko ../out/extra/
+          cp drivers/i2c/busses/i2c-qcom-cci.ko drivers/media/rc/ir-spi.ko ../out/extra/
+          # IPA 2.6L driver (patches 0042-0046), extra warnings on. Any warning line fails the step.
+          make ARCH=arm64 LLVM=1 W=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/net/ipa2-lite modules 2>&1 | tee ../ipa-build.log | tail -40
+          # compiler warnings or errors in the driver files (modpost notes about symbols of the unbuilt vmlinux are expected)
+          if grep -E "ipa2-lite/.*(warning|error)" ../ipa-build.log; then echo "IPA build has warnings"; exit 1; fi
+          ls -la drivers/net/ipa2-lite/ipa2-lite.ko
+          modinfo drivers/net/ipa2-lite/ipa2-lite.ko | grep -E "vermagic|name|parm|alias|depends"
+          cp drivers/net/ipa2-lite/ipa2-lite.ko ../out/extra/
+          echo "--- ipa config"; grep -E "QCOM_IPA|QCOM_QMI_HELPERS|CONFIG_QRTR|QCOM_RPROC_COMMON|MODULE_ALLOW_BTF|CONFIG_INTERCONNECT=" .config
+          echo "--- ipa node in the nitrogen dtb"; scripts/dtc/dtc -I dtb -O dts arch/arm64/boot/dts/qcom/sdm636-xiaomi-nitrogen.dtb 2>/dev/null | grep -B1 -A22 "ipa@14780000 {"
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/media/i2c modules 2>&1 | tail -5
+          cp drivers/media/i2c/nitrogen-sensor.ko ../out/extra/
+          make ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 -j"$(nproc)" M=drivers/net/wireless/ath/ath10k modules 2>&1 | tail -5
+          cp drivers/net/wireless/ath/ath10k/ath10k_core.ko drivers/net/wireless/ath/ath10k/ath10k_snoc.ko ../out/extra/
+          cat include/config/kernel.release
+          modinfo drivers/gpu/drm/panel/panel-tianma-ili7807d.ko | grep -E "vermagic|name|parm"
+          ls drivers/input/touchscreen/goodix*.ko
+          mkdir -p ../out
+          mkdir -p ../out/power ../out/adc; cp drivers/power/supply/*.ko ../out/power/; cp drivers/iio/adc/qcom*.ko ../out/adc/ 2>/dev/null || true
+          cp drivers/gpu/drm/panel/panel-tianma-ili7807d.ko drivers/input/touchscreen/goodix*.ko arch/arm64/boot/dts/qcom/sdm636-xiaomi-nitrogen.dtb ../out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panel-module
+          path: out/
