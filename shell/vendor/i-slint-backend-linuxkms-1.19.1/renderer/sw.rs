@@ -166,14 +166,16 @@ impl SoftwareRendererAdapter {
         let (width, height) = display.size();
         let size = i_slint_core::api::PhysicalSize::new(width, height);
 
+        let shadow = (display.is_write_combined_memory()
+            && std::env::var("SLINT_SW_SHADOW").map_or(true, |v| v != "0"))
+        .then(|| std::cell::RefCell::new(Vec::new()));
+
         let renderer = Box::new(Self {
             renderer: SoftwareRenderer::new(),
             display: display.clone(),
             presenter: display.as_presenter(),
             size,
-            shadow: (display.is_write_combined_memory()
-                && std::env::var("SLINT_SW_SHADOW").map_or(true, |v| v != "0"))
-            .then(|| std::cell::RefCell::new(Vec::new())),
+            shadow,
         });
 
         eprintln!("Using Software renderer");
