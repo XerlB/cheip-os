@@ -4,6 +4,8 @@ name: HD2 shell with symbols
 # stripped, so a sampling profiler on the phone can name the functions that
 # use the CPU. Same cache as the image workflow. Output: artifact
 # "hd2-shell-armv7-symbols" (debug use only, never goes into an image).
+# This one is tuned for a Cortex-A8 (the Scorpion core is close to it) to see
+# whether it draws faster than the generic ARMv7 build of the image.
 # Starts when this file changes on the port branch.
 on:
   push:
@@ -26,8 +28,8 @@ jobs:
       CHEIP_FEATURES: device
       # Scorpion core of the QSD8250: ARMv7-A with VFPv3 and NEON, no VFPv4.
       # Code built for the Cortex-A7 died with "Illegal instruction"
-      CHEIP_CPUFLAGS: "-march=armv7-a -mfpu=neon -mfloat-abi=hard"
-      CHEIP_RUSTCPU: "-C target-feature=+neon,+vfp3"
+      CHEIP_CPUFLAGS: "-mcpu=cortex-a8 -mfpu=neon -mfloat-abi=hard"
+      CHEIP_RUSTCPU: "-C target-cpu=cortex-a8 -C target-feature=+neon,+vfp3"
     steps:
       - uses: actions/checkout@v4
       - name: Version
@@ -41,9 +43,9 @@ jobs:
           targets: armv7-unknown-linux-musleabihf
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: v2-u2404
+          prefix-key: v2-u2404-a8
           workspaces: shell
-          shared-key: armv7-device
+          shared-key: armv7-device-a8
           cache-on-failure: true
       - name: Build
         env:
