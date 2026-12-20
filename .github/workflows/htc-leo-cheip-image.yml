@@ -18,6 +18,7 @@ on:
       - "devices/htc-leo/kernel/*.patch"
       - "devices/htc-leo/kernel/APKBUILD"
       - "devices/htc-leo/kernel/config-htc-leo.armv7"
+      - "shell/**"
       - "system/**"
       - "packaging/**"
 

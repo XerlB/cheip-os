@@ -17,6 +17,12 @@ pub struct SoftwareRendererAdapter {
     display: Arc<dyn crate::display::swdisplay::SoftwareBufferDisplay>,
     presenter: Arc<dyn crate::display::Presenter>,
     size: PhysicalWindowSize,
+    /// Cheip OS: the mapped frame buffer is write-combined memory, where every
+    /// read the renderer does to blend a pixel goes to RAM (on the HTC HD2 that
+    /// made a full frame take 115 ms). The frame is drawn here, in ordinary
+    /// cached memory, and only the changed rows are copied to the buffer.
+    /// `None` when the display memory is cached, or with SLINT_SW_SHADOW=0.
+    shadow: Option<std::cell::RefCell<Vec<u8>>>,
 }
 
 const SOFTWARE_RENDER_SUPPORTED_DRM_FOURCC_FORMATS: &[drm::buffer::DrmFourcc] = &[
@@ -165,6 +171,9 @@ impl SoftwareRendererAdapter {
             display: display.clone(),
             presenter: display.as_presenter(),
             size,
+            shadow: (display.is_write_combined_memory()
+                && std::env::var("SLINT_SW_SHADOW").map_or(true, |v| v != "0"))
+            .then(|| std::cell::RefCell::new(Vec::new())),
         });
 
         eprintln!("Using Software renderer");
@@ -183,7 +192,20 @@ impl crate::fullscreenwindowadapter::FullscreenRenderer for SoftwareRendererAdap
         rotation: RenderingRotation,
     ) -> Result<DrawOutcome, PlatformError> {
         self.display.map_back_buffer(&mut |pixels, age, format| {
-            self.renderer.set_repaint_buffer_type(match age {
+            // the shadow buffer holds the whole previous frame: reused, or new
+            // for the very first frame
+            let mut shadow_guard = self.shadow.as_ref().map(|s| s.borrow_mut());
+            let mut fresh = false;
+            if let Some(shadow) = shadow_guard.as_mut() {
+                if shadow.len() != pixels.len() {
+                    **shadow = vec![0; pixels.len()];
+                    fresh = true;
+                }
+            }
+            // age of the buffer the renderer draws into (the shadow, when there is one)
+            let render_age = if shadow_guard.is_some() { if fresh { 0 } else { 1 } } else { age };
+
+            self.renderer.set_repaint_buffer_type(match render_age {
                 1 => RepaintBufferType::ReusedBuffer,
                 2 => RepaintBufferType::SwappedBuffers,
                 _ => RepaintBufferType::NewBuffer,
@@ -219,7 +241,25 @@ impl crate::fullscreenwindowadapter::FullscreenRenderer for SoftwareRendererAdap
                     .into());
                 }
             };
-            let damage = render(&self.renderer, pixels, self.size);
+            let damage = match shadow_guard.as_mut() {
+                Some(shadow) => {
+                    let damage = render(&self.renderer, shadow.as_mut_slice(), self.size);
+                    // the target buffer already shows the previous frame (age 1:
+                    // one buffer kept on screen): copy only what changed. Any
+                    // other age, or the first frame: copy everything
+                    let bytes_per_pixel = match format {
+                        drm::buffer::DrmFourcc::Rgb565 => 2,
+                        _ => 4,
+                    };
+                    if age == 1 && !fresh {
+                        copy_damage(&shadow[..], pixels, self.size, bytes_per_pixel, &damage);
+                    } else {
+                        pixels.copy_from_slice(&shadow[..]);
+                    }
+                    damage
+                }
+                None => render(&self.renderer, pixels, self.size),
+            };
             self.display.set_damage(&damage);
 
             Ok(())
@@ -230,6 +270,34 @@ impl crate::fullscreenwindowadapter::FullscreenRenderer for SoftwareRendererAdap
 
     fn size(&self) -> i_slint_core::api::PhysicalSize {
         self.size
+    }
+}
+
+/// Copies the rows of the given rectangles (x, y, width, height in pixels) from
+/// the shadow buffer to the mapped one; both have the same pitch.
+fn copy_damage(
+    shadow: &[u8],
+    target: &mut [u8],
+    size: PhysicalWindowSize,
+    bytes_per_pixel: usize,
+    damage: &[(i32, i32, i32, i32)],
+) {
+    let height = (size.height as usize).max(1);
+    let pitch = target.len() / height;
+    let width_px = pitch / bytes_per_pixel;
+    for &(x, y, w, h) in damage {
+        let x0 = (x.max(0) as usize).min(width_px);
+        let x1 = ((x + w).max(0) as usize).min(width_px);
+        let y0 = (y.max(0) as usize).min(height);
+        let y1 = ((y + h).max(0) as usize).min(height);
+        if x1 <= x0 || y1 <= y0 {
+            continue;
+        }
+        for row in y0..y1 {
+            let a = row * pitch + x0 * bytes_per_pixel;
+            let b = row * pitch + x1 * bytes_per_pixel;
+            target[a..b].copy_from_slice(&shadow[a..b]);
+        }
     }
 }
 
