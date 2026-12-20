@@ -112,6 +112,25 @@ fn full_wallpaper(wp: i32, win: (u32, u32)) -> slint::Image {
     FULL.with(|c| *c.borrow_mut() = (wp, win, img.clone()));
     img
 }
+
+/// Luminosita media della parte alta dell'immagine
+fn is_light(img: &slint::Image) -> bool {
+    let Some(buf) = img.to_rgba8() else { return false };
+    let (w, h) = (buf.width() as usize, buf.height() as usize);
+    let px = buf.as_slice();
+    let (mut sum, mut n) = (0f64, 0f64);
+    for y in (0..h * 2 / 5).step_by(8) {
+        for x in (0..w).step_by(8) {
+            let p = px[y * w + x];
+            sum += 0.2126 * p.r as f64 + 0.7152 * p.g as f64 + 0.0722 * p.b as f64;
+            n += 1.0;
+        }
+    }
+    n > 0.0 && sum / n > 150.0
+}
+
+/// The wallpaper blurred, for glass layers (PIN pad, sheets): sampled down to
+/// 144 x 256 and blurred there, once per wallpaper change
 pub fn blurred(img: &slint::Image) -> Option<slint::Image> {
     let buf = img.to_rgba8()?;
     let (w, h) = (buf.width() as usize, buf.height() as usize);
