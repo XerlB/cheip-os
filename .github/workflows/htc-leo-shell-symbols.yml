@@ -1,0 +1,58 @@
+name: HD2 shell with symbols
+
+# The HD2 shell cross-compiled exactly as in "HD2 Cheip OS image", but NOT
+# stripped, so a sampling profiler on the phone can name the functions that
+# use the CPU. Same cache as the image workflow. Output: artifact
+# "hd2-shell-armv7-symbols" (debug use only, never goes into an image).
+# Starts when this file changes on the port branch.
+on:
+  push:
+    branches: [port/htc-leo]
+    paths:
+      - ".github/workflows/htc-leo-shell-symbols.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  shell:
+    # cross-compiled on the x86 runner, as for the Lumia release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CHEIP_ARCH: armv7
+      # FemtoVG + software renderer: the software one is chosen at run time
+      # when there is no /dev/dri/renderD128, as on the HD2
+      CHEIP_FEATURES: device
+      # Scorpion core of the QSD8250: ARMv7-A with VFPv3 and NEON, no VFPv4.
+      # Code built for the Cortex-A7 died with "Illegal instruction"
+      CHEIP_CPUFLAGS: "-march=armv7-a -mfpu=neon -mfloat-abi=hard"
+      CHEIP_RUSTCPU: "-C target-feature=+neon,+vfp3"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: |
+          VER="$(tr -d ' \n' < RELEASE)"
+          sed -i "0,/^version = .*/s//version = \"$VER\"/" shell/Cargo.toml
+      - name: Alpine edge armv7 sysroot
+        run: sh scripts/cross-sysroot.sh "$PWD/sysroot"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-unknown-linux-musleabihf
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v2-u2404
+          workspaces: shell
+          shared-key: armv7-device
+          cache-on-failure: true
+      - name: Build
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: sh scripts/cross-shell.sh sysroot cheip-shell-armv7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hd2-shell-armv7-symbols
+          path: cheip-shell-armv7
+          retention-days: 3
+          if-no-files-found: error
