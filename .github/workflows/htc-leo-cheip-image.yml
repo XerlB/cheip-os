@@ -209,8 +209,11 @@ jobs:
           key: ccache-htc-leo-${{ github.run_id }}
 
       - name: Image
+        # xclip is listed on purpose: py3-pyclip (a dependency of waydroid) asks for
+        # "cmd:xclip", and without it apk picks wl-clipboard-x11 from Alpine testing,
+        # which conflicts with itself and stops the install (run of 22 Dec 2026)
         run: |
-          pmbootstrap -y install --zap --password "$PMOS_PASSWORD" --add cheip-device-htc-leo \
+          pmbootstrap -y install --zap --password "$PMOS_PASSWORD" --add cheip-device-htc-leo,xclip \
             || { tail -n 120 "$WORK/log.txt"; exit 1; }
           mkdir -p out
           pmbootstrap export out
