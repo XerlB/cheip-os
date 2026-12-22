@@ -1,0 +1,33 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] clk: qsd8250: log clock enable/disable only with dynamic debug
+
+Every runtime-PM cycle of the SD card (clocks 16 and 67) printed two lines at
+level info; the filter only knew the clocks 9, 21 and 22. With the kernel log
+saved to the SD card the lines made new writes, which woke the card again: a
+loop that keeps the card and the CPU busy at idle (5000 lines in an hour).
+Use dev_dbg: still there with dynamic debug when needed.
+---
+--- a/drivers/clk/qcom/clks-qsd8250.c
++++ b/drivers/clk/qcom/clks-qsd8250.c
+@@ -35,8 +35,8 @@
+     int ret = pcom_clock_enable(c->id);
+     if (ret < 0)
+         dev_err(pcom_clk_dev, "Failed to enable clock ID %u", c->id);
+-    else if (c-> id != 21 && c->id != 22 && c->id != 9) // Dont log sdcard and i2c clocks they are noisy
+-        dev_info(pcom_clk_dev, "Enabled clock ID %u\n", c->id);
++    else
++        dev_dbg(pcom_clk_dev, "Enabled clock ID %u\n", c->id);
+     return ret;
+ }
+ 
+@@ -50,8 +50,8 @@
+     int ret = pcom_clock_disable(c->id);
+     if (ret < 0)
+         dev_err(pcom_clk_dev, "Failed to disable clock ID %u", c->id);
+-    else if (c-> id != 21 && c->id != 22 && c->id != 9) // Dont log sdcard and i2c clocks they are noisy
+-        dev_info(pcom_clk_dev, "Disabled clock ID %u\n", c->id);
++    else
++        dev_dbg(pcom_clk_dev, "Disabled clock ID %u\n", c->id);
+ }
+ 
+ static int qsd8250_clk_determine_rate(struct clk_hw *hw,struct clk_rate_request *req)

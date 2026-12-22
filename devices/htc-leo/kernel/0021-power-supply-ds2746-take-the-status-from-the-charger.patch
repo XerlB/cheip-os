@@ -1,0 +1,84 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] power: supply: ds2746: take the status from the charger
+
+When a charger driver lists the battery as supplicant, ask it whether the
+cable is in and whether the battery is charging or full. A full battery
+reads 100 %. Without a charger driver the sign of the current is used, as
+before.
+---
+diff --git a/drivers/power/supply/ds2746_battery.c b/drivers/power/supply/ds2746_battery.c
+index 373859b..fbcc08b 100644
+--- a/drivers/power/supply/ds2746_battery.c
++++ b/drivers/power/supply/ds2746_battery.c
+@@ -83,6 +83,39 @@ static int ds2746_capacity(int uv)
+ 	return 100;
+ }
+ 
++/*
++ * Charging, full or discharging. When a charger driver lists this battery
++ * as supplicant (htcleo_charger), it knows better than the current alone:
++ * it sees the cable and decides when the battery is full. Without one the
++ * sign of the current is all there is.
++ */
++static int ds2746_status(struct power_supply *psy, struct ds2746 *d)
++{
++	union power_supply_propval online, status;
++	int ua, ret;
++
++	if (!power_supply_get_property_from_supplier(psy, POWER_SUPPLY_PROP_ONLINE, &online)) {
++		if (!online.intval)
++			return POWER_SUPPLY_STATUS_DISCHARGING;
++		if (!power_supply_get_property_from_supplier(psy, POWER_SUPPLY_PROP_STATUS, &status))
++			return status.intval;
++	}
++
++	ret = ds2746_current_ua(d, &ua);
++	if (ret)
++		return ret;
++	if (ua > 20000)
++		return POWER_SUPPLY_STATUS_CHARGING;
++	if (ua < -5000)
++		return POWER_SUPPLY_STATUS_DISCHARGING;
++	return POWER_SUPPLY_STATUS_NOT_CHARGING;
++}
++
++static void ds2746_external_power_changed(struct power_supply *psy)
++{
++	power_supply_changed(psy);
++}
++
+ static int ds2746_get_property(struct power_supply *psy,
+ 			       enum power_supply_property psp,
+ 			       union power_supply_propval *val)
+@@ -108,17 +141,15 @@ static int ds2746_get_property(struct power_supply *psy,
+ 	case POWER_SUPPLY_PROP_CAPACITY:
+ 		ret = ds2746_voltage_uv(d, &uv);
+ 		val->intval = ds2746_capacity(uv);
++		/* the charger says full: a full battery is 100 %, whatever the curve says */
++		if (!ret && ds2746_status(psy, d) == POWER_SUPPLY_STATUS_FULL)
++			val->intval = 100;
+ 		return ret;
+ 	case POWER_SUPPLY_PROP_STATUS:
+-		ret = ds2746_current_ua(d, &ua);
+-		if (ret)
++		ret = ds2746_status(psy, d);
++		if (ret < 0)
+ 			return ret;
+-		if (ua > 20000)
+-			val->intval = POWER_SUPPLY_STATUS_CHARGING;
+-		else if (ua < -5000)
+-			val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
+-		else
+-			val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
++		val->intval = ret;
+ 		return 0;
+ 	default:
+ 		return -EINVAL;
+@@ -140,6 +171,7 @@ static const struct power_supply_desc ds2746_desc = {
+ 	.properties = ds2746_props,
+ 	.num_properties = ARRAY_SIZE(ds2746_props),
+ 	.get_property = ds2746_get_property,
++	.external_power_changed = ds2746_external_power_changed,
+ };
+ 
+ static int ds2746_probe(struct i2c_client *client)

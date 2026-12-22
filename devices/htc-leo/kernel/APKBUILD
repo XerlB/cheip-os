@@ -3,7 +3,7 @@ maintainer="XerlB <xerlb@users.noreply.github.com>"
 _flavor="htc-leo"
 pkgname=linux-htc-leo
 pkgver=7.1.6
-pkgrel=6
+pkgrel=7
 # branch winceclocks: clocks through PCOM_CLK_REGIME_SEC_* (the modem of this phone
 # refuses PCOM_CLKCTL_RPC_ENABLE), 7 commits after 17e4827
 _commit="1bf29457e869449cdf1aa111d6f1100259881cc3"
@@ -46,6 +46,14 @@ source="
 	0007-clk-dts-htc-leo-never-switch-off-the-mdp-clock.patch
 	0008-backlight-add-htc-hd2-microp-backlight-driver.patch
 	0009-dts-htc-leo-backlight-node.patch
+	0020-power-supply-add-htc-hd2-charger-driver.patch
+	0021-power-supply-ds2746-take-the-status-from-the-charger.patch
+	0022-dts-htc-leo-charger-node.patch
+	0070-cpuidle-add-qsd8250-idle-driver.patch
+	0071-dts-htc-leo-cpuidle-node.patch
+	0073-clk-qsd8250-quiet-clock-enable-disable-log.patch
+	0080-drm-tiny-add-htcleo-mdp3-display-driver.patch
+	0081-dts-htc-leo-mdp-node.patch
 	"
 builddir="$srcdir/linux-$_commit"
 
@@ -76,7 +84,7 @@ package() {
 
 sha512sums="
 9eca506489b104b6a97a7168ad6cc6ff2e92fe1030537ae87f50ff016725b91cba4e68a19d5e3c070a070ab0c97057bfd30c24d827a959cbd84a9fe8059a8e39  linux-htc-leo-1bf29457e869449cdf1aa111d6f1100259881cc3.tar.gz
-6fead86f57b99bf79eb694a829f3f4c2921ec9fdebfed38c438553b26df9be37040426382696aa3ed32b71ae5cde2b5e3fe51ca639db441d11b6869b37041fcb  config-htc-leo.armv7
+4b2d4d6243bf4a66deb968ff47b0234339b958fdd71d549648e61fc64c0266defb40ba89b85e61333dfb4e3bbe1d1b81f34b5919ba3c17cff2b4d36382bb0933  config-htc-leo.armv7
 f842ec47180d59943503704c837f013f43c4d83430331bc308ed88e5a9df0e9f870574e1728d7b0ac7635dfbd6889d80274e9cd9a6288994cfa8f9a0caf5a7f2  0001-usb-chipidea-msm-qsd8250-force-session-valid.patch
 d664d94aa871c0e7792d1d61d79f094b37801b36047172cd22abe450ff549d7f8e1cd477c6544ad848e906a7fd0487ad635d4d62ddeafbc2720728ffe18f36ac  0002-dts-htc-leo-usb-clock-and-key-matrix.patch
 147c0e57d9efe0f553fad3ad80003c69700754a92f32d0beacc19d645c0bf75d61480ee80c8e40fdd89acbdf0d7cc925d12bf0c11e6776c29970a0e50a6cb97e  0003-input-touchscreen-add-htc-leo-touchscreen-driver.patch
@@ -86,4 +94,12 @@ bd956ac16d7475b4d86f1b657b5184191d56cd1bfa74b01b6a0c007a18d9d4a0f21af16558f142ef
 44bfb1cae29592a1a51547cc7d52be0947ddb95dbb5f40c794626186f5a1c7d3b701018932dc3f2fbc2a705ff14dcd48aa423c21433a4cca780d0ae19714604b  0007-clk-dts-htc-leo-never-switch-off-the-mdp-clock.patch
 a787bdbc9ae6e2a6e5688bc2489bab01a6283de733f2b52e48ce0ab6803eb84bf22a155d0d33ace4c7f67d9e753dff3ad4ae68f63a71efc5a64e259a7a04c447  0008-backlight-add-htc-hd2-microp-backlight-driver.patch
 7d387a9eba78c203e5418e546e7d76911f95d3f3293bc2b7e324050c0e47c8a3530ea5ac0c7b3085af88f3254d064cf1f0097ef4782150dd1e1ee2d54dbb81f0  0009-dts-htc-leo-backlight-node.patch
+847ff8b9fc21600bd3845f97dd718a03ae82e390735e186b96492c719a79099a2db4fb7f9c7ce3d256a602aac409fd0d2df55af36f040637049a85d5f7d1f533  0020-power-supply-add-htc-hd2-charger-driver.patch
+79d58508f6e9f94c45f3c0e20d7779b22d530a3fedeb16e84905b3b498c3abe00a6b1ff91195254296ed8f1d05a320aac855d533a5aab188c56812275db9436e  0021-power-supply-ds2746-take-the-status-from-the-charger.patch
+82fb94b56fe88cdfcbd911367cc495c1a1de053ecd6948a7786e6357f228c0568ca5bc73210150842f81e37daa6de2f73eeb11c65dbf62fdea4c1ec659a5749f  0022-dts-htc-leo-charger-node.patch
+1eed8ab56a2383682da175cae124010d00a3095f000b197a211ef1a396adca4cc6d5a1060175cb611d274377e6236fb872eddf843f4b59de2d7f4c93232d263d  0070-cpuidle-add-qsd8250-idle-driver.patch
+f3cd06b452e8337fe6bc9946fed04008d5441a445715f62eac71b0893be79f25038c0b00fbc0261e6c15b072346e8980950213c1e3bfff3d6ab40f4b863b2c8c  0071-dts-htc-leo-cpuidle-node.patch
+1bb4c2ccfb2105baa0caacd70272c021e86ff79c28924c34384a55e92eae6766dedd94c240aec527464cb941bf2e49a82b598c139b9517bd692e22f426a700d4  0073-clk-qsd8250-quiet-clock-enable-disable-log.patch
+7442932a22e90233b3d5ed00b80963e7ede95e48340331bdb3ede70c4dcc9d9781f2043fbe96532a35fe286f75a16e65980d14d1493171e8107f2b4ed741cb26  0080-drm-tiny-add-htcleo-mdp3-display-driver.patch
+3fcbc87ed6e0a97d16a77775f8837a39d1d92d892d31b1d0295988e13fc9439b1d653a69aea028589c4fb5b9dbafcc43491f0f857973d7754ae3dfd79914a5e4  0081-dts-htc-leo-mdp-node.patch
 "

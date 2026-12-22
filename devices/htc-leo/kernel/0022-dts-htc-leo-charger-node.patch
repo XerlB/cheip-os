@@ -1,0 +1,32 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: htc-leo: charger node
+
+Cable word in the modem's shared memory, charger enable (GPIO 22, low = on)
+and charge current (GPIO 16, low = slow), as in the downstream board file.
+---
+diff --git a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+index 5965c60..a1064ca 100644
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -101,6 +101,21 @@
+ 			};
+ 		};
+ 
++	/*
++	 * Cable detection and charger switch (downstream board-htcleo.c,
++	 * htc_battery): the modem keeps "cable in" at offset 0xef20c of the
++	 * shared memory. Pin 22 is the charger enable (low = on), pin 16 the
++	 * charge current (low = slow). The driver leaves the pins alone unless
++	 * its "manage" parameter is set.
++	 */
++	charger {
++		compatible = "htc,leo-charger";
++		memory-region = <&smem_mem>;
++		htc,vbus-offset = <0xef20c>;
++		enable-gpios = <&gpio 22 GPIO_ACTIVE_LOW>;
++		iset-gpios = <&gpio 16 GPIO_ACTIVE_HIGH>;
++	};
++
+ 	reserved-memory {
+ 		#address-cells = <1>;
+ 		#size-cells = <1>;

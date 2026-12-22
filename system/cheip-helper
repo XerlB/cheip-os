@@ -681,6 +681,11 @@ case "${1:-}" in
 		# D-Bus, so "Pair new device" found nothing (03/12). Only bluetoothctl
 		# with the arguments the shell passes
 		shift
+		# No bluetoothd (a phone whose Bluetooth is not set up): bluetoothctl
+		# waits for it for ever. The shell asks every 15 s, and each wait
+		# stayed behind as a process (one per shell start on the HD2).
+		# Empty answer, success: "no device", and the shell goes on
+		pidof bluetoothd >/dev/null 2>&1 || exit 0
 		exec bluetoothctl "$@"
 		;;
 	modem)

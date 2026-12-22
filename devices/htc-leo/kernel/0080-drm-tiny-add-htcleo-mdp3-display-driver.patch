@@ -1,0 +1,838 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] drm: tiny: add htcleo-mdp3, display driver for the QSD8250 MDP 3.1
+
+The UEFI of the HD2 starts the display engine and leaves it scanning a
+480x800 XRGB8888 buffer; simpledrm draws into that buffer and copies. This
+driver reads what the UEFI programmed (LCDC timings, DMA_P config) and can
+take over the scan-out with real page flips and a vsync interrupt (LCDC
+frame start, INT_MDP bit 15). It never sets the panel or the clocks up.
+
+Module parameter "mode": 0 (default) reads and prints the registers only,
+1 also counts the frame-start interrupt, 2 is the DRM/KMS driver (one plane
+XRGB8888, optional RGB565, one CRTC, one fixed mode taken from the registers,
+GEM DMA buffers, fbdev emulation). On unload the screen is pointed back at
+the UEFI buffer.
+
+Build-checked only (W=1, no warning). Not tried on the phone.
+---
+diff --git a/drivers/gpu/drm/tiny/Kconfig b/drivers/gpu/drm/tiny/Kconfig
+index f0e72d4..29850bd 100644
+--- a/drivers/gpu/drm/tiny/Kconfig
++++ b/drivers/gpu/drm/tiny/Kconfig
+@@ -66,6 +66,21 @@ config DRM_GM12U320
+ 	 This is a KMS driver for projectors which use the GM12U320 chipset
+ 	 for video transfer over USB2/3, such as the Acer C120 mini projector.
+ 
++config DRM_HTCLEO_MDP3
++	tristate "MDP 3.1 display driver of the HTC HD2 (QSD8250)"
++	depends on DRM && OF
++	select DRM_CLIENT_SELECTION
++	select DRM_GEM_DMA_HELPER
++	select DRM_KMS_HELPER
++	help
++	  Takes over the screen the UEFI of the HTC HD2 leaves running (the
++	  MDP 3.1 display engine sending a 480x800 picture to the panel), with
++	  page flips and a vsync interrupt. It does not set the panel up.
++	  Module parameter "mode": 0 only reads the registers, 1 also counts
++	  the vsync interrupt, 2 is the DRM/KMS driver. Default is 0.
++
++	  If M is selected the module will be called htcleo-mdp3.
++
+ config DRM_PANEL_MIPI_DBI
+ 	tristate "DRM support for MIPI DBI compatible panels"
+ 	depends on DRM && SPI
+diff --git a/drivers/gpu/drm/tiny/Makefile b/drivers/gpu/drm/tiny/Makefile
+index 48d30bf..e4da255 100644
+--- a/drivers/gpu/drm/tiny/Makefile
++++ b/drivers/gpu/drm/tiny/Makefile
+@@ -5,6 +5,7 @@ obj-$(CONFIG_DRM_ARCPGU)		+= arcpgu.o
+ obj-$(CONFIG_DRM_BOCHS)			+= bochs.o
+ obj-$(CONFIG_DRM_CIRRUS_QEMU)		+= cirrus-qemu.o
+ obj-$(CONFIG_DRM_GM12U320)		+= gm12u320.o
++obj-$(CONFIG_DRM_HTCLEO_MDP3)		+= htcleo-mdp3.o
+ obj-$(CONFIG_DRM_PANEL_MIPI_DBI)	+= panel-mipi-dbi.o
+ obj-$(CONFIG_DRM_PIXPAPER)              += pixpaper.o
+ obj-$(CONFIG_TINYDRM_HX8357D)		+= hx8357d.o
+diff --git a/drivers/gpu/drm/tiny/htcleo-mdp3.c b/drivers/gpu/drm/tiny/htcleo-mdp3.c
+new file mode 100644
+index 0000000..5aa2eb7
+--- /dev/null
++++ b/drivers/gpu/drm/tiny/htcleo-mdp3.c
+@@ -0,0 +1,777 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Display driver for the MDP 3.1 of the Qualcomm QSD8250 (HTC HD2).
++ *
++ * What it does, in plain words
++ * ----------------------------
++ * The UEFI of the HD2 has already set the display engine up: the LCDC block
++ * sends a 480x800 picture to the panel and the DMA_P block reads that picture
++ * from a buffer in RAM, all the time, 60 times a second. This driver does NOT
++ * set the panel up again. It reads what the UEFI programmed, checks that it
++ * looks sane, and then (only in mode 2) takes over the scan-out: it points
++ * DMA_P at buffers of its own (the "page flip") and counts the frame-start
++ * interrupt of the LCDC (the "vsync").
++ *
++ * Three modes, chosen when the module is loaded (parameter "mode"):
++ *
++ *   0  read only. Prints the MDP registers once and creates
++ *      /sys/kernel/debug/htcleo-mdp3/regs. Writes nothing, no interrupt.
++ *   1  as 0, and also switches the LCDC frame-start interrupt on and counts
++ *      it (/sys/kernel/debug/htcleo-mdp3/frames). The only write is the
++ *      interrupt enable bit, put back when the module is removed. Tells if
++ *      the vsync interrupt works and how fast it is (60 per second expected).
++ *   2  full DRM/KMS driver (one plane, one CRTC, one fixed 480x800 mode).
++ *      It removes simpledrm (the UEFI framebuffer) and shows its own
++ *      buffers. Page flips are written at the frame-start interrupt, so a
++ *      new picture never appears in the middle of a frame.
++ *
++ * What it does not do: panel power on/off and panel initialisation (they are
++ * SPI sequences of the panel chip, see MDP-GPU.md), pixel clocks (the modem
++ * owns them and the UEFI left them running), scaling, blending, rotation.
++ * The backlight is the microp driver (patch 0008).
++ *
++ * Register map and meaning: marc1706/hd2_kernel drivers/video/msm/mdp_hw.h
++ * (CONFIG_MSM_MDP31) and mdp_lcdc.c, checked against what the UEFI left
++ * (DMA_P_CONFIG 0x0510213f = LCDC out, XRGB8888 in, RGB pack, 8 bits out,
++ * dither on).
++ */
++
++#include <linux/aperture.h>
++#include <linux/clk.h>
++#include <linux/debugfs.h>
++#include <linux/delay.h>
++#include <linux/dma-mapping.h>
++#include <linux/interrupt.h>
++#include <linux/io.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_reserved_mem.h>
++#include <linux/platform_device.h>
++#include <linux/seq_file.h>
++#include <linux/spinlock.h>
++#include <linux/workqueue.h>
++
++#include <drm/clients/drm_client_setup.h>
++#include <drm/drm_atomic_helper.h>
++#include <drm/drm_connector.h>
++#include <drm/drm_drv.h>
++#include <drm/drm_fb_dma_helper.h>
++#include <drm/drm_fbdev_dma.h>
++#include <drm/drm_fourcc.h>
++#include <drm/drm_framebuffer.h>
++#include <drm/drm_gem_dma_helper.h>
++#include <drm/drm_gem_framebuffer_helper.h>
++#include <drm/drm_modes.h>
++#include <drm/drm_module.h>
++#include <drm/drm_probe_helper.h>
++#include <drm/drm_simple_kms_helper.h>
++#include <drm/drm_vblank.h>
++
++#define DRIVER_NAME	"htcleo-mdp3"
++
++/* ---- MDP 3.1 registers (offsets from 0xAA200000) ---- */
++#define MDP_INTR_ENABLE			0x00020
++#define MDP_INTR_STATUS			0x00024
++#define MDP_INTR_CLEAR			0x00028
++#define MDP_HW_VERSION			0x00070
++#define MDP_DMA_P_CONFIG		0x90000
++#define MDP_DMA_P_SIZE			0x90004	/* (height << 16) | width */
++#define MDP_DMA_P_IBUF_ADDR		0x90008
++#define MDP_DMA_P_IBUF_Y_STRIDE		0x9000c	/* bytes per line */
++#define MDP_DMA_P_OUT_XY		0x90010
++#define MDP_LCDC_EN			0xe0000
++#define MDP_LCDC_HSYNC_CTL		0xe0004	/* (htotal << 16) | pulse */
++#define MDP_LCDC_VSYNC_PERIOD		0xe0008	/* frame length in pixel clocks */
++#define MDP_LCDC_VSYNC_PULSE_WIDTH	0xe000c	/* in pixel clocks */
++#define MDP_LCDC_DISPLAY_HCTL		0xe0010	/* (last << 16) | first pixel */
++#define MDP_LCDC_DISPLAY_V_START	0xe0014	/* in pixel clocks */
++#define MDP_LCDC_DISPLAY_V_END		0xe0018
++#define MDP_LCDC_UNDERFLOW_CTL		0xe002c
++#define MDP_LCDC_HSYNC_SKEW		0xe0030
++#define MDP_LCDC_CTL_POLARITY		0xe0038
++
++/* MDP_INTR_*: bit 15 is the LCDC frame start (the vsync) */
++#define MDP_LCDC_FRAME_START		BIT(15)
++
++/* MDP_DMA_P_CONFIG fields (mdp_hw.h, MDP 3.1 variant) */
++#define DMA_OUT_SEL_MASK		(3 << 19)
++#define DMA_OUT_SEL_LCDC		(2 << 19)
++#define DMA_IBUF_FORMAT_MASK		(3 << 25)
++#define DMA_IBUF_FORMAT_RGB565		(1 << 25)
++#define DMA_IBUF_FORMAT_XRGB8888	(2 << 25)
++
++#define PANEL_WIDTH			480
++#define PANEL_HEIGHT			800
++#define PANEL_WIDTH_MM			48	/* same as the Android kernel */
++#define PANEL_HEIGHT_MM			80
++/*
++ * Pixel clock of the HTC Android kernel (board-htcleo-panel.c). The UEFI may
++ * have used another one: mode 1 measures the real frame rate.
++ */
++#define PANEL_PCLK_KHZ			24576
++
++static int mode;
++module_param(mode, int, 0444);
++MODULE_PARM_DESC(mode, "0 = read the registers only (default), 1 = also count the vsync interrupt, 2 = DRM/KMS driver taking over the screen");
++
++static bool rgb565;
++module_param(rgb565, bool, 0444);
++MODULE_PARM_DESC(rgb565, "mode 2: also offer RGB565 scan-out (stops the LCDC for 20 ms when the format changes). Default off: XRGB8888 like the UEFI");
++
++static int latch_frames = 1;
++module_param(latch_frames, int, 0444);
++MODULE_PARM_DESC(latch_frames, "mode 2: frames to wait after writing a new buffer address before telling user space the old buffer is free (default 1)");
++
++struct htcleo_mdp {
++	struct drm_device drm;		/* mode 2 only */
++	struct device *dev;
++	void __iomem *regs;
++	int irq;
++	struct clk *clk;
++	struct dentry *debugfs;
++
++	/* what the UEFI left, put back when the driver stops */
++	u32 orig_cfg, orig_size, orig_addr, orig_stride, orig_intr_enable;
++
++	/* geometry read from the LCDC registers */
++	struct drm_display_mode mode;
++
++	struct drm_simple_display_pipe pipe;
++	struct drm_connector connector;
++
++	/* flip state, protected by lock (also taken in the interrupt) */
++	spinlock_t lock;
++	spinlock_t intr_lock;		/* INTR_ENABLE read-modify-write only */
++	atomic_t frames;		/* frame-start interrupts seen */
++	u32 cur_cfg;
++	u32 pending_addr, pending_stride;
++	bool have_pending;
++	int latch_left;			/* frames still to wait after the write */
++	bool written;
++	bool vblank_ref;		/* a drm_crtc_vblank_get() is held for the flip */
++	bool no_irq;			/* the interrupt never came: flip by timer */
++	struct drm_pending_vblank_event *event;
++	struct delayed_work watchdog;
++	struct delayed_work measure;	/* mode 1: frames in one second */
++};
++
++#define to_mdp(d) container_of(d, struct htcleo_mdp, drm)
++#define pipe_to_mdp(p) container_of(p, struct htcleo_mdp, pipe)
++
++static inline u32 mdp_rd(struct htcleo_mdp *m, u32 off)
++{
++	return readl_relaxed(m->regs + off);
++}
++
++static inline void mdp_wr(struct htcleo_mdp *m, u32 off, u32 val)
++{
++	writel_relaxed(val, m->regs + off);
++}
++
++/* ------------------------------------------------------------------ */
++/* Reading what the UEFI programmed                                    */
++/* ------------------------------------------------------------------ */
++
++static void mdp_dump(struct htcleo_mdp *m, struct seq_file *s)
++{
++	static const struct { const char *name; u32 off; } regs[] = {
++		{ "HW_VERSION", MDP_HW_VERSION },
++		{ "INTR_ENABLE", MDP_INTR_ENABLE },
++		{ "INTR_STATUS", MDP_INTR_STATUS },
++		{ "DMA_P_CONFIG", MDP_DMA_P_CONFIG },
++		{ "DMA_P_SIZE", MDP_DMA_P_SIZE },
++		{ "DMA_P_IBUF_ADDR", MDP_DMA_P_IBUF_ADDR },
++		{ "DMA_P_IBUF_Y_STRIDE", MDP_DMA_P_IBUF_Y_STRIDE },
++		{ "DMA_P_OUT_XY", MDP_DMA_P_OUT_XY },
++		{ "LCDC_EN", MDP_LCDC_EN },
++		{ "LCDC_HSYNC_CTL", MDP_LCDC_HSYNC_CTL },
++		{ "LCDC_VSYNC_PERIOD", MDP_LCDC_VSYNC_PERIOD },
++		{ "LCDC_VSYNC_PULSE_WIDTH", MDP_LCDC_VSYNC_PULSE_WIDTH },
++		{ "LCDC_DISPLAY_HCTL", MDP_LCDC_DISPLAY_HCTL },
++		{ "LCDC_DISPLAY_V_START", MDP_LCDC_DISPLAY_V_START },
++		{ "LCDC_DISPLAY_V_END", MDP_LCDC_DISPLAY_V_END },
++		{ "LCDC_UNDERFLOW_CTL", MDP_LCDC_UNDERFLOW_CTL },
++		{ "LCDC_HSYNC_SKEW", MDP_LCDC_HSYNC_SKEW },
++		{ "LCDC_CTL_POLARITY", MDP_LCDC_CTL_POLARITY },
++	};
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(regs); i++) {
++		u32 v = mdp_rd(m, regs[i].off);
++
++		if (s)
++			seq_printf(s, "%-24s 0x%05x = 0x%08x\n", regs[i].name, regs[i].off, v);
++		else
++			dev_info(m->dev, "%-24s 0x%05x = 0x%08x\n", regs[i].name, regs[i].off, v);
++	}
++}
++
++static int regs_show(struct seq_file *s, void *unused)
++{
++	struct htcleo_mdp *m = s->private;
++
++	mdp_dump(m, s);
++	seq_printf(s, "frames seen            %d\n", atomic_read(&m->frames));
++	seq_printf(s, "mode                   %d\n", mode);
++	return 0;
++}
++DEFINE_SHOW_ATTRIBUTE(regs);
++
++static int frames_show(struct seq_file *s, void *unused)
++{
++	struct htcleo_mdp *m = s->private;
++
++	seq_printf(s, "%d\n", atomic_read(&m->frames));
++	return 0;
++}
++DEFINE_SHOW_ATTRIBUTE(frames);
++
++/*
++ * Turn the LCDC timing registers into a DRM mode. All numbers are in pixel
++ * clocks and come from the registers, so the mode is exactly what the panel
++ * is being fed. Returns -EINVAL if it does not look like 480x800.
++ */
++static int mdp_read_mode(struct htcleo_mdp *m)
++{
++	u32 hs = mdp_rd(m, MDP_LCDC_HSYNC_CTL);
++	u32 htotal = (hs >> 16) & 0xfff, hpulse = hs & 0xfff;
++	u32 vperiod = mdp_rd(m, MDP_LCDC_VSYNC_PERIOD) & 0xffffff;
++	u32 vpulse_clk = mdp_rd(m, MDP_LCDC_VSYNC_PULSE_WIDTH) & 0xffffff;
++	u32 dh = mdp_rd(m, MDP_LCDC_DISPLAY_HCTL);
++	u32 hfirst = dh & 0xfff, hlast = (dh >> 16) & 0xfff;
++	u32 vs = mdp_rd(m, MDP_LCDC_DISPLAY_V_START) & 0xffffff;
++	u32 ve = mdp_rd(m, MDP_LCDC_DISPLAY_V_END) & 0xffffff;
++	u32 skew = mdp_rd(m, MDP_LCDC_HSYNC_SKEW) & 0xfff;
++	u32 pol = mdp_rd(m, MDP_LCDC_CTL_POLARITY);
++	u32 vtotal, vfirst, vlast, hactive, vactive;
++	struct drm_display_mode *dm = &m->mode;
++
++	if (!htotal || vperiod % htotal)
++		return -EINVAL;
++	vtotal = vperiod / htotal;
++	/* the vertical window is in pixel clocks too, plus the horizontal skew */
++	if (vs < skew || ve + 1 < skew || hlast + 1 < hfirst)
++		return -EINVAL;
++	vfirst = (vs - skew) / htotal;
++	vlast = (ve + 1 - skew) / htotal;	/* first line after the picture */
++	hactive = hlast + 1 - hfirst;
++	vactive = vlast - vfirst;
++
++	if (hactive != PANEL_WIDTH || vactive != PANEL_HEIGHT ||
++	    hlast + 1 > htotal || vlast > vtotal)
++		return -EINVAL;
++
++	memset(dm, 0, sizeof(*dm));
++	dm->clock = PANEL_PCLK_KHZ;
++	dm->hdisplay = PANEL_WIDTH;
++	/* front porch = what is left after the last picture pixel */
++	dm->hsync_start = PANEL_WIDTH + (htotal - (hlast + 1));
++	dm->hsync_end = dm->hsync_start + hpulse;
++	dm->htotal = htotal;
++	dm->vdisplay = PANEL_HEIGHT;
++	dm->vsync_start = PANEL_HEIGHT + (vtotal - vlast);
++	dm->vsync_end = dm->vsync_start + DIV_ROUND_UP(vpulse_clk, htotal);
++	dm->vtotal = vtotal;
++	/* in the MDP a set polarity bit means "active low" (mdp_lcdc.c) */
++	dm->flags = ((pol & 1) ? DRM_MODE_FLAG_NHSYNC : DRM_MODE_FLAG_PHSYNC) |
++		    ((pol & 2) ? DRM_MODE_FLAG_NVSYNC : DRM_MODE_FLAG_PVSYNC);
++	dm->type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
++	drm_mode_set_name(dm);
++	return 0;
++}
++
++/* ------------------------------------------------------------------ */
++/* Interrupt: LCDC frame start                                         */
++/* ------------------------------------------------------------------ */
++
++static void mdp_intr_set(struct htcleo_mdp *m, u32 bit, bool on)
++{
++	unsigned long flags;
++	u32 v;
++
++	spin_lock_irqsave(&m->intr_lock, flags);
++	v = mdp_rd(m, MDP_INTR_ENABLE);
++	v = on ? (v | bit) : (v & ~bit);
++	mdp_wr(m, MDP_INTR_ENABLE, v);
++	spin_unlock_irqrestore(&m->intr_lock, flags);
++}
++
++/* Called with m->lock held: point DMA_P at the new buffer */
++static void mdp_apply_pending(struct htcleo_mdp *m)
++{
++	mdp_wr(m, MDP_DMA_P_IBUF_Y_STRIDE, m->pending_stride);
++	mdp_wr(m, MDP_DMA_P_IBUF_ADDR, m->pending_addr);
++	m->written = true;
++	m->latch_left = latch_frames;
++}
++
++/* Called with m->lock held: tell user space the flip is over */
++static void mdp_finish_flip(struct htcleo_mdp *m)
++{
++	struct drm_crtc *crtc = &m->pipe.crtc;
++	struct drm_pending_vblank_event *ev = m->event;
++
++	m->have_pending = false;
++	m->written = false;
++	m->event = NULL;
++	if (ev) {
++		spin_lock(&m->drm.event_lock);
++		drm_crtc_send_vblank_event(crtc, ev);
++		spin_unlock(&m->drm.event_lock);
++	}
++	if (m->vblank_ref) {
++		m->vblank_ref = false;
++		drm_crtc_vblank_put(crtc);
++	}
++}
++
++static irqreturn_t mdp_irq(int irq, void *data)
++{
++	struct htcleo_mdp *m = data;
++	u32 status = mdp_rd(m, MDP_INTR_STATUS) & mdp_rd(m, MDP_INTR_ENABLE);
++
++	if (!status)
++		return IRQ_NONE;
++	mdp_wr(m, MDP_INTR_CLEAR, status);
++
++	if (status & MDP_LCDC_FRAME_START) {
++		atomic_inc(&m->frames);
++		if (mode == 2) {
++			spin_lock(&m->lock);
++			if (m->have_pending) {
++				if (!m->written) {
++					mdp_apply_pending(m);	/* right after frame start */
++					if (latch_frames <= 0)
++						mdp_finish_flip(m);
++				} else if (--m->latch_left <= 0) {
++					mdp_finish_flip(m);
++				}
++			}
++			spin_unlock(&m->lock);
++			drm_crtc_handle_vblank(&m->pipe.crtc);
++		}
++	}
++	return IRQ_HANDLED;
++}
++
++/* If the interrupt never comes, do not leave user space waiting for ever */
++static void mdp_watchdog(struct work_struct *w)
++{
++	struct htcleo_mdp *m = container_of(w, struct htcleo_mdp, watchdog.work);
++	unsigned long flags;
++
++	spin_lock_irqsave(&m->lock, flags);
++	if (m->have_pending) {
++		dev_warn_once(m->dev, "no frame-start interrupt: flipping by timer (check irq 19 and mode 1)\n");
++		m->no_irq = true;
++		if (!m->written)
++			mdp_apply_pending(m);
++		mdp_finish_flip(m);
++	}
++	spin_unlock_irqrestore(&m->lock, flags);
++}
++
++/* mode 1: how many frame starts since the module was loaded? */
++static void mdp_measure(struct work_struct *w)
++{
++	struct htcleo_mdp *m = container_of(w, struct htcleo_mdp, measure.work);
++
++	dev_info(m->dev, "frame-start interrupts in the first second: %d (60 expected)\n",
++		 atomic_read(&m->frames));
++}
++
++/* ------------------------------------------------------------------ */
++/* DRM: display pipe                                                   */
++/* ------------------------------------------------------------------ */
++
++static const u32 mdp_formats_xrgb[] = { DRM_FORMAT_XRGB8888 };
++static const u32 mdp_formats_both[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_RGB565 };
++
++static u32 cfg_for_format(u32 cfg, u32 fourcc)
++{
++	cfg &= ~DMA_IBUF_FORMAT_MASK;
++	return cfg | (fourcc == DRM_FORMAT_RGB565 ? DMA_IBUF_FORMAT_RGB565 :
++						    DMA_IBUF_FORMAT_XRGB8888);
++}
++
++/*
++ * Change DMA_P_CONFIG. The Android driver did not change it while the LCDC
++ * was running (mdp_lcdc.c: dma_config_dirty): it stopped the LCDC for a
++ * frame first. Same here, and only when the value really changes.
++ */
++static void mdp_set_cfg(struct htcleo_mdp *m, u32 cfg)
++{
++	if (cfg == m->cur_cfg)
++		return;
++	mdp_wr(m, MDP_LCDC_EN, 0);
++	msleep(20);
++	mdp_wr(m, MDP_DMA_P_CONFIG, cfg);
++	mdp_wr(m, MDP_LCDC_EN, 1);
++	m->cur_cfg = cfg;
++}
++
++static void mdp_pipe_enable(struct drm_simple_display_pipe *pipe,
++			    struct drm_crtc_state *crtc_state,
++			    struct drm_plane_state *plane_state)
++{
++	struct htcleo_mdp *m = pipe_to_mdp(pipe);
++
++	/* the picture size never changes: write it anyway, it is the same value */
++	mdp_wr(m, MDP_DMA_P_SIZE, (PANEL_HEIGHT << 16) | PANEL_WIDTH);
++	mdp_set_cfg(m, cfg_for_format(m->cur_cfg, plane_state->fb->format->format));
++	drm_crtc_vblank_on(&pipe->crtc);
++}
++
++static void mdp_pipe_disable(struct drm_simple_display_pipe *pipe)
++{
++	struct htcleo_mdp *m = pipe_to_mdp(pipe);
++	unsigned long flags;
++
++	/* a flip still waiting: finish it so nobody waits for ever */
++	spin_lock_irqsave(&m->lock, flags);
++	if (m->have_pending)
++		mdp_finish_flip(m);
++	spin_unlock_irqrestore(&m->lock, flags);
++	cancel_delayed_work_sync(&m->watchdog);
++
++	drm_crtc_vblank_off(&pipe->crtc);
++
++	/*
++	 * Scan the UEFI buffer again: ours may be freed right after this, and
++	 * the screen must never read memory that is given to somebody else.
++	 */
++	mdp_wr(m, MDP_DMA_P_IBUF_Y_STRIDE, m->orig_stride);
++	mdp_wr(m, MDP_DMA_P_IBUF_ADDR, m->orig_addr);
++	mdp_set_cfg(m, m->orig_cfg);
++}
++
++static void mdp_pipe_update(struct drm_simple_display_pipe *pipe,
++			    struct drm_plane_state *old_state)
++{
++	struct htcleo_mdp *m = pipe_to_mdp(pipe);
++	struct drm_crtc *crtc = &pipe->crtc;
++	struct drm_plane_state *state = pipe->plane.state;
++	struct drm_pending_vblank_event *ev;
++	unsigned long flags;
++	bool ref, direct;
++
++	if (!state->fb)
++		return;
++	ev = crtc->state->event;
++	crtc->state->event = NULL;
++
++	/*
++	 * Take the vblank reference first, outside our lock: it can switch the
++	 * frame-start interrupt on. The first commit of a mode set runs before
++	 * drm_crtc_vblank_on(); then there is no reference and the picture is
++	 * written at once.
++	 */
++	ref = crtc->state->active && drm_crtc_vblank_get(crtc) == 0;
++
++	spin_lock_irqsave(&m->lock, flags);
++	if (m->have_pending)		/* an older flip not finished: it is replaced */
++		mdp_finish_flip(m);
++	m->pending_addr = drm_fb_dma_get_gem_addr(state->fb, state, 0);
++	m->pending_stride = state->fb->pitches[0];
++	m->have_pending = true;
++	m->written = false;
++	direct = m->no_irq || !ref;
++	m->event = ev;
++	m->vblank_ref = ref;
++	if (direct) {
++		/* no interrupt to wait for: write now, finish now */
++		mdp_apply_pending(m);
++		mdp_finish_flip(m);
++	}
++	spin_unlock_irqrestore(&m->lock, flags);
++
++	if (!direct)
++		mod_delayed_work(system_wq, &m->watchdog, msecs_to_jiffies(60));
++}
++
++static int mdp_pipe_enable_vblank(struct drm_simple_display_pipe *pipe)
++{
++	mdp_intr_set(pipe_to_mdp(pipe), MDP_LCDC_FRAME_START, true);
++	return 0;
++}
++
++static void mdp_pipe_disable_vblank(struct drm_simple_display_pipe *pipe)
++{
++	mdp_intr_set(pipe_to_mdp(pipe), MDP_LCDC_FRAME_START, false);
++}
++
++static const struct drm_simple_display_pipe_funcs mdp_pipe_funcs = {
++	.enable = mdp_pipe_enable,
++	.disable = mdp_pipe_disable,
++	.update = mdp_pipe_update,
++	.enable_vblank = mdp_pipe_enable_vblank,
++	.disable_vblank = mdp_pipe_disable_vblank,
++};
++
++/* ------------------------------------------------------------------ */
++/* DRM: connector (one fixed panel), driver                            */
++/* ------------------------------------------------------------------ */
++
++static int mdp_connector_get_modes(struct drm_connector *connector)
++{
++	struct htcleo_mdp *m = to_mdp(connector->dev);
++	struct drm_display_mode *dm = drm_mode_duplicate(connector->dev, &m->mode);
++
++	if (!dm)
++		return 0;
++	connector->display_info.width_mm = PANEL_WIDTH_MM;
++	connector->display_info.height_mm = PANEL_HEIGHT_MM;
++	drm_mode_probed_add(connector, dm);
++	return 1;
++}
++
++static const struct drm_connector_helper_funcs mdp_connector_helper_funcs = {
++	.get_modes = mdp_connector_get_modes,
++};
++
++static const struct drm_connector_funcs mdp_connector_funcs = {
++	.reset = drm_atomic_helper_connector_reset,
++	.fill_modes = drm_helper_probe_single_connector_modes,
++	.destroy = drm_connector_cleanup,
++	.atomic_duplicate_state = drm_atomic_helper_connector_duplicate_state,
++	.atomic_destroy_state = drm_atomic_helper_connector_destroy_state,
++};
++
++static const struct drm_mode_config_funcs mdp_mode_config_funcs = {
++	.fb_create = drm_gem_fb_create,
++	.atomic_check = drm_atomic_helper_check,
++	.atomic_commit = drm_atomic_helper_commit,
++};
++
++DEFINE_DRM_GEM_DMA_FOPS(mdp_drm_fops);
++
++static const struct drm_driver mdp_drm_driver = {
++	.driver_features = DRIVER_MODESET | DRIVER_GEM | DRIVER_ATOMIC,
++	.name = DRIVER_NAME,
++	.desc = "Qualcomm MDP 3.1 (HTC HD2)",
++	.major = 1,
++	.minor = 0,
++	.fops = &mdp_drm_fops,
++	DRM_GEM_DMA_DRIVER_OPS,
++	DRM_FBDEV_DMA_DRIVER_OPS,
++};
++
++static int mdp_drm_init(struct htcleo_mdp *m)
++{
++	struct drm_device *drm = &m->drm;
++	int ret;
++
++	ret = drmm_mode_config_init(drm);
++	if (ret)
++		return ret;
++	/* one mode, so only buffers of exactly that size can be shown */
++	drm->mode_config.min_width = PANEL_WIDTH;
++	drm->mode_config.max_width = PANEL_WIDTH;
++	drm->mode_config.min_height = PANEL_HEIGHT;
++	drm->mode_config.max_height = PANEL_HEIGHT;
++	drm->mode_config.funcs = &mdp_mode_config_funcs;
++
++	ret = drm_vblank_init(drm, 1);
++	if (ret)
++		return ret;
++
++	drm_connector_helper_add(&m->connector, &mdp_connector_helper_funcs);
++	ret = drm_connector_init(drm, &m->connector, &mdp_connector_funcs,
++				 DRM_MODE_CONNECTOR_DPI);
++	if (ret)
++		return ret;
++
++	ret = drm_simple_display_pipe_init(drm, &m->pipe, &mdp_pipe_funcs,
++					   rgb565 ? mdp_formats_both : mdp_formats_xrgb,
++					   rgb565 ? ARRAY_SIZE(mdp_formats_both) :
++						    ARRAY_SIZE(mdp_formats_xrgb),
++					   NULL, &m->connector);
++	if (ret)
++		return ret;
++
++	drm_mode_config_reset(drm);
++	drm_kms_helper_poll_init(drm);
++	return 0;
++}
++
++/* ------------------------------------------------------------------ */
++/* Probe                                                               */
++/* ------------------------------------------------------------------ */
++
++static int mdp_check_uefi_state(struct htcleo_mdp *m)
++{
++	u32 cfg = mdp_rd(m, MDP_DMA_P_CONFIG);
++
++	if (!(mdp_rd(m, MDP_LCDC_EN) & 1)) {
++		dev_err(m->dev, "the LCDC is not running: the UEFI did not start the screen, nothing to take over\n");
++		return -ENODEV;
++	}
++	if ((cfg & DMA_OUT_SEL_MASK) != DMA_OUT_SEL_LCDC) {
++		dev_err(m->dev, "DMA_P_CONFIG 0x%08x does not send to the LCDC\n", cfg);
++		return -ENODEV;
++	}
++	if (mdp_rd(m, MDP_DMA_P_SIZE) != ((PANEL_HEIGHT << 16) | PANEL_WIDTH) ||
++	    !mdp_rd(m, MDP_DMA_P_IBUF_ADDR)) {
++		dev_err(m->dev, "DMA_P is not set to 480x800 with a buffer\n");
++		return -ENODEV;
++	}
++	return mdp_read_mode(m);
++}
++
++static int mdp_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct htcleo_mdp *m;
++	void __iomem *regs;
++	int ret;
++
++	if (mode < 0 || mode > 2)
++		return dev_err_probe(dev, -EINVAL, "mode must be 0, 1 or 2\n");
++
++	regs = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(regs))
++		return PTR_ERR(regs);
++
++	if (mode == 2) {
++		m = devm_drm_dev_alloc(dev, &mdp_drm_driver, struct htcleo_mdp, drm);
++		if (IS_ERR(m))
++			return PTR_ERR(m);
++	} else {
++		m = devm_kzalloc(dev, sizeof(*m), GFP_KERNEL);
++		if (!m)
++			return -ENOMEM;
++	}
++	m->dev = dev;
++	m->regs = regs;
++	spin_lock_init(&m->lock);
++	spin_lock_init(&m->intr_lock);
++	INIT_DELAYED_WORK(&m->watchdog, mdp_watchdog);
++	INIT_DELAYED_WORK(&m->measure, mdp_measure);
++	platform_set_drvdata(pdev, m);
++
++	/*
++	 * Clock 9 of the modem (patch 0007) is the MDP clock and is kept on for
++	 * ever; taking a reference only makes the dependency visible. A missing
++	 * "clocks" property is fine.
++	 */
++	m->clk = devm_clk_get_optional_enabled(dev, NULL);
++	if (IS_ERR(m->clk))
++		return dev_err_probe(dev, PTR_ERR(m->clk), "MDP clock\n");
++
++	dev_info(dev, "MDP hardware version 0x%08x, mode %d\n",
++		 mdp_rd(m, MDP_HW_VERSION), mode);
++	mdp_dump(m, NULL);
++
++	m->debugfs = debugfs_create_dir(DRIVER_NAME, NULL);
++	debugfs_create_file("regs", 0444, m->debugfs, m, &regs_fops);
++	debugfs_create_file("frames", 0444, m->debugfs, m, &frames_fops);
++
++	m->orig_cfg = m->cur_cfg = mdp_rd(m, MDP_DMA_P_CONFIG);
++	m->orig_size = mdp_rd(m, MDP_DMA_P_SIZE);
++	m->orig_addr = mdp_rd(m, MDP_DMA_P_IBUF_ADDR);
++	m->orig_stride = mdp_rd(m, MDP_DMA_P_IBUF_Y_STRIDE);
++	m->orig_intr_enable = mdp_rd(m, MDP_INTR_ENABLE);
++
++	ret = mdp_check_uefi_state(m);
++	if (ret) {
++		/* mode 0 still reports the registers, that is what it is for */
++		if (mode == 0) {
++			dev_warn(dev, "registers do not look like the UEFI set-up (%d), reading only\n", ret);
++			return 0;
++		}
++		goto err;
++	}
++	dev_info(dev, "panel mode from the registers: " DRM_MODE_FMT "\n",
++		 DRM_MODE_ARG(&m->mode));
++
++	if (mode == 0)
++		return 0;
++
++	m->irq = platform_get_irq(pdev, 0);
++	if (m->irq < 0) {
++		ret = m->irq;
++		goto err;
++	}
++	ret = devm_request_irq(dev, m->irq, mdp_irq, 0, DRIVER_NAME, m);
++	if (ret)
++		goto err;
++
++	if (mode == 1) {
++		mdp_intr_set(m, MDP_LCDC_FRAME_START, true);
++		schedule_delayed_work(&m->measure, HZ);
++		return 0;
++	}
++
++	/* mode 2 */
++	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
++	if (ret)
++		goto err;
++	ret = of_reserved_mem_device_init(dev);	/* optional carve-out for buffers */
++	if (ret && ret != -ENODEV)
++		goto err;
++
++	ret = mdp_drm_init(m);
++	if (ret)
++		goto err;
++
++	/* from here the UEFI framebuffer (simpledrm) goes away */
++	ret = aperture_remove_all_conflicting_devices(DRIVER_NAME);
++	if (ret)
++		goto err_kms;
++	ret = drm_dev_register(&m->drm, 0);
++	if (ret)
++		goto err_kms;
++	drm_client_setup_with_fourcc(&m->drm, DRM_FORMAT_XRGB8888);
++	return 0;
++
++err_kms:
++	drm_kms_helper_poll_fini(&m->drm);
++	drm_atomic_helper_shutdown(&m->drm);
++err:
++	debugfs_remove_recursive(m->debugfs);
++	return ret;
++}
++
++static void mdp_remove(struct platform_device *pdev)
++{
++	struct htcleo_mdp *m = platform_get_drvdata(pdev);
++
++	if (mode == 2) {
++		drm_dev_unplug(&m->drm);
++		drm_kms_helper_poll_fini(&m->drm);
++		drm_atomic_helper_shutdown(&m->drm);	/* back to the UEFI buffer */
++	}
++	cancel_delayed_work_sync(&m->watchdog);
++	cancel_delayed_work_sync(&m->measure);
++	if (mode >= 1)
++		mdp_wr(m, MDP_INTR_ENABLE, m->orig_intr_enable);
++	debugfs_remove_recursive(m->debugfs);
++}
++
++static void mdp_shutdown(struct platform_device *pdev)
++{
++	struct htcleo_mdp *m = platform_get_drvdata(pdev);
++
++	if (mode == 2)
++		drm_atomic_helper_shutdown(&m->drm);
++}
++
++static const struct of_device_id mdp_of_match[] = {
++	{ .compatible = "qcom,qsd8250-mdp3" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mdp_of_match);
++
++static struct platform_driver mdp_platform_driver = {
++	.probe = mdp_probe,
++	.remove = mdp_remove,
++	.shutdown = mdp_shutdown,
++	.driver = {
++		.name = DRIVER_NAME,
++		.of_match_table = mdp_of_match,
++	},
++};
++drm_module_platform_driver(mdp_platform_driver);
++
++MODULE_DESCRIPTION("MDP 3.1 display driver of the HTC HD2 (QSD8250)");
++MODULE_LICENSE("GPL");

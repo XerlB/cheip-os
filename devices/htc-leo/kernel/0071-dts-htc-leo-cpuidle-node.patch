@@ -1,0 +1,25 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: htc-leo: cpuidle node
+
+The register of the Apps clock sleep (APPS_CLK_SLEEP_EN, CSR + 0x11c) for the
+cpuidle driver of the previous patch. Without this node the driver does not
+start and the kernel idles as before.
+---
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -101,6 +101,15 @@
+ 		iset-gpios = <&gpio 16 GPIO_ACTIVE_HIGH>;
+ 	};
+ 
++	/*
++	 * One idle state (wfi) with counters in /sys/.../cpu0/cpuidle. The register
++	 * is APPS_CLK_SLEEP_EN of the CSR block (0xac100000 + 0x11c).
++	 */
++	cpuidle@ac10011c {
++		compatible = "qcom,qsd8250-cpuidle";
++		reg = <0xac10011c 0x4>;
++	};
++
+ 	reserved-memory {
+ 		#address-cells = <1>;
+ 		#size-cells = <1>;

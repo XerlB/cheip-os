@@ -1,0 +1,178 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] cpuidle: add a QSD8250 idle driver (wfi, optional Apps clock sleep)
+
+Registers the Scorpion wait-for-interrupt as the one cpuidle state, which
+gives /sys/devices/system/cpu/cpu0/cpuidle/state0/{usage,time}: today there
+is no cpuidle driver and nothing says how long the CPU really sleeps.
+
+The old HTC/CAF kernels also wrote 0x1f to APPS_CLK_SLEEP_EN (CSR + 0x11c)
+before every wfi on this chip. The driver can do the same, but only when
+asked: clk_sleep_mask is 0 by default, so the behaviour stays the one of the
+kernel without this driver. It is written just before the wfi and cleared
+right after it.
+---
+--- a/drivers/cpuidle/cpuidle-qsd8250.c
++++ b/drivers/cpuidle/cpuidle-qsd8250.c
+@@ -0,0 +1,134 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * CPU idle for the QSD8250 (HTC HD2).
++ *
++ * Today the kernel idles the Scorpion core with a plain "wfi" and no cpuidle
++ * driver at all, so nothing in /sys/devices/system/cpu/cpu0/cpuidle tells how
++ * long the CPU really sleeps. This driver registers that same "wfi" as the
++ * one idle state, which gives the usage and time counters for free.
++ *
++ * It can also do what the old HTC/Code Aurora kernels did before every wfi
++ * on this chip (arch/arm/mach-msm/pm2.c, msm_pm_config_hw_before_swfi()):
++ * write 0x1f to APPS_CLK_SLEEP_EN, the register that lets the clock regime
++ * stop the Apps clocks while the core waits. That is off by default (mask 0:
++ * the behaviour is the one of the kernel without this driver). Switch it on
++ * from user space, no reboot needed:
++ *
++ *   echo 31 > /sys/module/cpuidle_qsd8250/parameters/clk_sleep_mask
++ *   echo 0  > /sys/module/cpuidle_qsd8250/parameters/clk_sleep_mask   (back)
++ *
++ * The register is set just before the wfi and cleared right after it, so
++ * the rest of the time it has the value it had before this driver.
++ *
++ * Deeper states (power collapse through the modem's SMSM handshake, or a
++ * lower Scorpion PLL during wfi) are not here: see
++ * devices/htc-leo/kernel/pending/README.md.
++ */
++
++#include <linux/cpuidle.h>
++#include <linux/io.h>
++#include <linux/module.h>
++#include <linux/moduleparam.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++
++#include <asm/cpuidle.h>
++#include <asm/proc-fns.h>
++
++/* Bits the old kernels used on this chip (0x1f). Others are unknown: refuse them. */
++#define QSD8250_CLK_SLEEP_MASK_ALL	0x1f
++
++static void __iomem *clk_sleep_en;
++static unsigned int clk_sleep_mask;
++
++static int clk_sleep_mask_set(const char *val, const struct kernel_param *kp)
++{
++	unsigned int v;
++	int ret = kstrtouint(val, 0, &v);
++
++	if (ret)
++		return ret;
++	if (v & ~QSD8250_CLK_SLEEP_MASK_ALL)
++		return -EINVAL;
++	return param_set_uint(val, kp);
++}
++
++static const struct kernel_param_ops clk_sleep_mask_ops = {
++	.set = clk_sleep_mask_set,
++	.get = param_get_uint,
++};
++module_param_cb(clk_sleep_mask, &clk_sleep_mask_ops, &clk_sleep_mask, 0644);
++MODULE_PARM_DESC(clk_sleep_mask,
++		 "APPS_CLK_SLEEP_EN value written around every wfi (0 = off, 31 = what the HTC kernels used)");
++
++/* Called with interrupts off. A pending interrupt makes the wfi return at once. */
++static __cpuidle int qsd8250_idle_enter(struct cpuidle_device *dev,
++					struct cpuidle_driver *drv, int index)
++{
++	unsigned int mask = READ_ONCE(clk_sleep_mask);
++
++	if (mask) {
++		writel(mask, clk_sleep_en);
++		readl(clk_sleep_en);	/* make sure the write landed before wfi */
++	}
++
++	cpu_do_idle();
++
++	if (mask)
++		writel(0, clk_sleep_en);
++
++	return index;
++}
++
++static struct cpuidle_driver qsd8250_idle_driver = {
++	.name = "qsd8250_idle",
++	.owner = THIS_MODULE,
++	.states = {
++		{
++			.name = "WFI",
++			.desc = "Scorpion wait for interrupt",
++			.exit_latency = 1,
++			.target_residency = 1,
++			.enter = qsd8250_idle_enter,
++			/* the same code is fine for suspend-to-idle: it never enables interrupts */
++			.enter_s2idle = qsd8250_idle_enter,
++		},
++	},
++	.state_count = 1,
++};
++
++static int qsd8250_idle_probe(struct platform_device *pdev)
++{
++	int ret;
++
++	clk_sleep_en = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(clk_sleep_en))
++		return PTR_ERR(clk_sleep_en);
++
++	ret = cpuidle_register(&qsd8250_idle_driver, NULL);
++	if (ret)
++		return dev_err_probe(&pdev->dev, ret, "cpuidle_register failed\n");
++
++	dev_info(&pdev->dev, "one idle state (WFI), clock sleep mask %#x\n", clk_sleep_mask);
++	return 0;
++}
++
++static const struct of_device_id qsd8250_idle_of_match[] = {
++	{ .compatible = "qcom,qsd8250-cpuidle" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, qsd8250_idle_of_match);
++
++static struct platform_driver qsd8250_idle_platform_driver = {
++	.probe = qsd8250_idle_probe,
++	.driver = {
++		.name = "qsd8250-cpuidle",
++		.of_match_table = qsd8250_idle_of_match,
++		/* a cpuidle driver cannot be taken out again: no unbind */
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_platform_driver(qsd8250_idle_platform_driver);
++
++MODULE_DESCRIPTION("CPU idle for the QSD8250 (HTC HD2)");
++MODULE_LICENSE("GPL");
+--- a/drivers/cpuidle/Kconfig.arm
++++ b/drivers/cpuidle/Kconfig.arm
+@@ -14,6 +14,15 @@
+ 	  initialized by calling the CPU operations init idle hook
+ 	  provided by architecture code.
+ 
++config ARM_QSD8250_CPUIDLE
++	bool "CPU idle driver for the Qualcomm QSD8250 (HTC HD2)"
++	depends on ARM && ARCH_QCOM
++	help
++	  Registers the Scorpion wait-for-interrupt as a cpuidle state, so
++	  /sys/devices/system/cpu/cpu0/cpuidle shows how long the CPU idles,
++	  and lets the old HTC "Apps clock sleep" register be switched on
++	  with the clk_sleep_mask parameter (off by default).
++
+ config ARM_PSCI_CPUIDLE
+ 	bool "PSCI CPU idle Driver"
+ 	depends on ARM_PSCI_FW
+--- a/drivers/cpuidle/Makefile
++++ b/drivers/cpuidle/Makefile
+@@ -29,6 +29,7 @@
+ obj-$(CONFIG_ARM_PSCI_CPUIDLE_DOMAIN)	+= cpuidle-psci-domain.o
+ obj-$(CONFIG_ARM_TEGRA_CPUIDLE)		+= cpuidle-tegra.o
+ obj-$(CONFIG_ARM_QCOM_SPM_CPUIDLE)	+= cpuidle-qcom-spm.o
++obj-$(CONFIG_ARM_QSD8250_CPUIDLE)	+= cpuidle-qsd8250.o
+ 
+ ###############################################################################
+ # MIPS drivers

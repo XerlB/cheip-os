@@ -1,0 +1,51 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: qsd8250, htc-leo: MDP 3.1 display controller node
+
+Registers 0xaa200000 (960 KiB), interrupt 19 (INT_MDP), clock index 0 of the
+PCOM clock provider (modem clock 9, the MDP, kept on by patch 0007). Disabled
+in the SoC file, enabled on the HD2. Only the htcleo-mdp3 module uses it; with
+its default mode 0 the module only reads registers.
+
+Build-checked only (dtb builds). Not tried on the phone.
+---
+diff --git a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+index 5965c60..96607da 100644
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -222,6 +222,16 @@
+ 		qcom,critical-clk-ids = <9>;
+ 	};
+ 
++	/*
++	 * Display engine driver (module htcleo-mdp3). With its default "mode 0"
++	 * it only reads registers; mode 2 takes over the screen from simpledrm.
++	 * Clock 9 is the MDP clock, kept on by qcom,critical-clk-ids above.
++	 */
++	&mdp {
++		status = "okay";
++		clocks = <&qsd8250_clk 0>;
++	};
++
+ 	&i2c0 {
+ 		status = "okay";
+ 		clocks = <&qsd8250_clk 0>;
+diff --git a/arch/arm/boot/dts/qcom/qcom-qsd8250.dtsi b/arch/arm/boot/dts/qcom/qcom-qsd8250.dtsi
+index 67dfc52..ae083f5 100644
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250.dtsi
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250.dtsi
+@@ -223,6 +223,15 @@
+ 			#clock-cells = <1>;
+ 		};
+ 
++		/* MDP 3.1 display engine; the UEFI leaves it scanning the framebuffer */
++		mdp: display-controller@aa200000 {
++			status = "disabled";
++			compatible = "qcom,qsd8250-mdp3";
++			reg = <0xaa200000 0x000f0000>;
++			interrupt-parent = <&intc>;
++			interrupts = <19>; /* INT_MDP */
++		};
++
+ 		vibrator: vibrator {
+ 			status = "disabled";
+ 			compatible = "gpio-vibrator";

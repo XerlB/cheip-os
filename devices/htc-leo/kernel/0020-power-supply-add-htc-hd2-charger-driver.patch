@@ -1,0 +1,391 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] power: supply: add the HTC HD2 charger driver
+
+Cable detection and charger switch of the HD2. The modem tells whether a
+cable is in (a word in the shared memory), two GPIO lines switch the
+linear charger chip and pick its current. It shows a "usb" power supply.
+Watching is always on and touches no pin; charge control (switch off when
+full, time limit) only runs when the "manage" parameter is set.
+---
+diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
+index 88bd187..b8deeb7 100644
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -587,6 +587,20 @@ config CHARGER_GPIO
+ 	  This driver can be build as a module. If so, the module will be
+ 	  called gpio-charger.
+ 
++config CHARGER_HTCLEO
++	tristate "HTC HD2 (Leo) charger"
++	depends on OF && GPIOLIB
++	help
++	  Cable detection and charge control of the HTC HD2: the modem tells
++	  whether a cable is in (a word in the shared memory), and two GPIO
++	  lines switch the charger chip and choose its current. Shows a "usb"
++	  power supply and tells the battery driver whether it is charging or
++	  full. Charge control itself stays off until the "manage" parameter
++	  is set.
++
++	  This driver can be build as a module. If so, the module will be
++	  called htcleo_charger.
++
+ config CHARGER_MANAGER
+ 	tristate "Battery charger manager for multiple chargers"
+ 	depends on REGULATOR
+diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
+index 85e80b1..88fccd3 100644
+--- a/drivers/power/supply/Makefile
++++ b/drivers/power/supply/Makefile
+@@ -80,6 +80,7 @@ obj-$(CONFIG_CHARGER_TWL6030)	+= twl6030_charger.o
+ obj-$(CONFIG_CHARGER_LP8727)	+= lp8727_charger.o
+ obj-$(CONFIG_CHARGER_LP8788)	+= lp8788-charger.o
+ obj-$(CONFIG_CHARGER_GPIO)	+= gpio-charger.o
++obj-$(CONFIG_CHARGER_HTCLEO)	+= htcleo_charger.o
+ obj-$(CONFIG_CHARGER_MANAGER)	+= charger-manager.o
+ obj-$(CONFIG_CHARGER_LT3651)	+= lt3651-charger.o
+ obj-$(CONFIG_CHARGER_LTC4162L)	+= ltc4162-l-charger.o
+diff --git a/drivers/power/supply/htcleo_charger.c b/drivers/power/supply/htcleo_charger.c
+new file mode 100644
+index 0000000..2e5cc69
+--- /dev/null
++++ b/drivers/power/supply/htcleo_charger.c
+@@ -0,0 +1,339 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * HTC HD2 (Leo) charger: cable detection and charge on/off.
++ *
++ * The phone has a plain linear charger chip with two control lines (the
++ * downstream board file calls them gpio_mchg_en_n and gpio_iset):
++ *
++ *   enable-gpios  GPIO 22, low = charging allowed
++ *   iset-gpios    GPIO 16, low = slow (below ~400 mA), high = fast (~800 mA)
++ *
++ * It has no I2C interface. Whether a cable is plugged in is not a pin the
++ * application processor can read: the modem watches the charger input and
++ * writes a word in the shared memory it shares with Linux (offset 0xef20c in
++ * the 1 MB at 0x00100000, read as "vbus" by the downstream htc_battery.c).
++ * The word is non-zero while a cable brings 5 V. Wall charger or computer is
++ * not told apart here, so the slow current (safe for both) is always used.
++ *
++ * Two levels of work, so that it can be tried with no risk:
++ *
++ *  - Always: poll the word every 2 s and show a "usb" power supply whose
++ *    "online" says if a cable is in, and whose "status" says Charging, Full
++ *    or Discharging. The battery driver (ds2746) uses it for its own status.
++ *    No pin is touched, whatever the firmware left stays as it is.
++ *
++ *  - Only with the "manage" parameter set (default off): this driver also
++ *    switches the charger on while charging and off when the battery is full,
++ *    and stops after a time limit. Without it the charge ends only if the
++ *    chip does it by itself.
++ *
++ * "Full" means the battery voltage is at least 4.15 V and the current into
++ * the battery has fallen to 50 mA or less for 30 seconds (the downstream
++ * driver used 4.11 V and 50 mA). Charging starts again below 4.10 V.
++ * Nothing here knows the battery temperature (the downstream driver asked
++ * the modem), so a hot or frozen battery is not protected by this driver.
++ */
++#include <linux/gpio/consumer.h>
++#include <linux/io.h>
++#include <linux/jiffies.h>
++#include <linux/limits.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/platform_device.h>
++#include <linux/power_supply.h>
++#include <linux/workqueue.h>
++
++#define POLL_MS			2000
++/* voltage and current thresholds, seen at the battery terminals */
++#define FULL_MIN_UV		4150000
++#define FULL_MAX_UA		50000
++#define FULL_TICKS		15		/* 15 polls = 30 s */
++#define RECHARGE_UV		4100000
++#define RECHARGE_TICKS		3
++/* a Li-ion cell must never be above 4.2 V, the charger holds 4.2 V */
++#define OVERVOLT_UV		4250000
++#define OVERVOLT_TICKS		3
++/* 1230 mAh at 400 mA takes about 4 hours, with the tapering end */
++#define CHARGE_TIMEOUT_HZ	(6 * 3600UL * HZ)
++
++static bool manage;
++module_param(manage, bool, 0644);
++MODULE_PARM_DESC(manage, "also switch the charger on and off (default: only watch the cable)");
++
++enum htcleo_state {
++	ST_UNPLUGGED,
++	ST_CHARGING,
++	ST_FULL,
++	ST_STOPPED,	/* over voltage or time limit: stays so until unplugged */
++};
++
++struct htcleo_chg {
++	struct device *dev;
++	struct power_supply *psy;
++	void __iomem *vbus;
++	struct gpio_desc *enable;
++	struct gpio_desc *iset;
++	struct delayed_work work;
++	enum htcleo_state state;
++	unsigned long charge_start;
++	unsigned int full_ticks;
++	unsigned int recharge_ticks;
++	unsigned int overvolt_ticks;
++	bool hw_touched;	/* the pins were driven by us at least once */
++	bool hw_on;		/* ... and this is what we drove the enable pin to */
++};
++
++static const char *const state_names[] = {
++	[ST_UNPLUGGED] = "unplugged",
++	[ST_CHARGING] = "charging",
++	[ST_FULL] = "full",
++	[ST_STOPPED] = "stopped (over voltage or time limit)",
++};
++
++/* Charger on (slow current) or off. Does nothing unless "manage" is set. */
++static void htcleo_chg_drive(struct htcleo_chg *c, bool on)
++{
++	if (!c->enable || !c->iset)
++		return;
++	if (c->hw_touched && c->hw_on == on)
++		return;
++	/* slow current first, then the switch: never a moment at fast current */
++	gpiod_direction_output(c->iset, 0);
++	gpiod_direction_output(c->enable, on);
++	c->hw_touched = true;
++	c->hw_on = on;
++	dev_info(c->dev, "charger %s\n", on ? "on (slow)" : "off");
++}
++
++static void htcleo_chg_evaluate(struct htcleo_chg *c)
++{
++	union power_supply_propval v;
++	struct power_supply *bat;
++	int uv, ua;
++
++	bat = power_supply_get_by_name("battery");
++	if (!bat)
++		return;
++	if (power_supply_get_property(bat, POWER_SUPPLY_PROP_VOLTAGE_NOW, &v)) {
++		power_supply_put(bat);
++		return;
++	}
++	uv = v.intval;
++	if (power_supply_get_property(bat, POWER_SUPPLY_PROP_CURRENT_NOW, &v))
++		ua = INT_MIN;	/* unknown: never "full" on a guess */
++	else
++		ua = v.intval;
++	power_supply_put(bat);
++
++	c->overvolt_ticks = uv >= OVERVOLT_UV ? c->overvolt_ticks + 1 : 0;
++	if (c->overvolt_ticks >= OVERVOLT_TICKS &&
++	    (c->state == ST_CHARGING || c->state == ST_FULL)) {
++		dev_warn(c->dev, "battery at %d uV, stopping%s\n", uv,
++			 manage ? "" : " (not managed: the charger itself is not switched off)");
++		c->state = ST_STOPPED;
++		return;
++	}
++
++	switch (c->state) {
++	case ST_CHARGING:
++		if (uv >= FULL_MIN_UV && ua >= 0 && ua <= FULL_MAX_UA) {
++			if (++c->full_ticks >= FULL_TICKS) {
++				dev_info(c->dev, "full: %d uV, %d uA\n", uv, ua);
++				c->state = ST_FULL;
++				c->recharge_ticks = 0;
++			}
++		} else {
++			c->full_ticks = 0;
++		}
++		break;
++	case ST_FULL:
++		c->recharge_ticks = uv < RECHARGE_UV ? c->recharge_ticks + 1 : 0;
++		if (c->recharge_ticks >= RECHARGE_TICKS) {
++			dev_info(c->dev, "recharging: %d uV\n", uv);
++			c->state = ST_CHARGING;
++			c->charge_start = jiffies;
++			c->full_ticks = 0;
++		}
++		break;
++	default:
++		break;
++	}
++}
++
++static void htcleo_chg_work(struct work_struct *work)
++{
++	struct htcleo_chg *c = container_of(work, struct htcleo_chg, work.work);
++	bool vbus = readl_relaxed(c->vbus) != 0;
++	enum htcleo_state old = c->state;
++
++	if (vbus && c->state == ST_UNPLUGGED) {
++		c->state = ST_CHARGING;
++		c->charge_start = jiffies;
++		c->full_ticks = 0;
++		c->recharge_ticks = 0;
++		c->overvolt_ticks = 0;
++	} else if (!vbus) {
++		c->state = ST_UNPLUGGED;
++	}
++
++	/* the time limit counts even if the battery cannot be read */
++	if (c->state == ST_CHARGING && time_after(jiffies, c->charge_start + CHARGE_TIMEOUT_HZ)) {
++		dev_warn(c->dev, "charging for over 6 hours, stopping\n");
++		c->state = ST_STOPPED;
++	}
++	if (vbus)
++		htcleo_chg_evaluate(c);
++
++	if (manage)
++		htcleo_chg_drive(c, c->state == ST_CHARGING);
++	else if (c->hw_touched && vbus)
++		htcleo_chg_drive(c, true);	/* "manage" is off again: as the firmware had it */
++
++	if (c->state != old) {
++		dev_info(c->dev, "%s\n", state_names[c->state]);
++		power_supply_changed(c->psy);
++	}
++	queue_delayed_work(system_freezable_wq, &c->work, msecs_to_jiffies(POLL_MS));
++}
++
++static int htcleo_chg_get_property(struct power_supply *psy,
++				   enum power_supply_property psp,
++				   union power_supply_propval *val)
++{
++	struct htcleo_chg *c = power_supply_get_drvdata(psy);
++
++	switch (psp) {
++	case POWER_SUPPLY_PROP_ONLINE:
++		val->intval = c->state != ST_UNPLUGGED;
++		return 0;
++	case POWER_SUPPLY_PROP_STATUS:
++		switch (c->state) {
++		case ST_CHARGING:
++			val->intval = POWER_SUPPLY_STATUS_CHARGING;
++			break;
++		case ST_FULL:
++			val->intval = POWER_SUPPLY_STATUS_FULL;
++			break;
++		case ST_STOPPED:
++			val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
++			break;
++		default:
++			val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
++		}
++		return 0;
++	case POWER_SUPPLY_PROP_CHARGE_TYPE:
++		val->intval = c->state == ST_CHARGING ? POWER_SUPPLY_CHARGE_TYPE_STANDARD
++						      : POWER_SUPPLY_CHARGE_TYPE_NONE;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
++static const enum power_supply_property htcleo_chg_props[] = {
++	POWER_SUPPLY_PROP_ONLINE,
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_CHARGE_TYPE,
++};
++
++static char *htcleo_chg_supplicants[] = { "battery" };
++
++static const struct power_supply_desc htcleo_chg_desc = {
++	.name = "usb",
++	.type = POWER_SUPPLY_TYPE_USB,
++	.properties = htcleo_chg_props,
++	.num_properties = ARRAY_SIZE(htcleo_chg_props),
++	.get_property = htcleo_chg_get_property,
++};
++
++static void htcleo_chg_stop(void *data)
++{
++	cancel_delayed_work_sync(&((struct htcleo_chg *)data)->work);
++}
++
++static int htcleo_chg_probe(struct platform_device *pdev)
++{
++	struct power_supply_config cfg = { };
++	struct device *dev = &pdev->dev;
++	struct device_node *mem;
++	struct htcleo_chg *c;
++	struct resource res;
++	u32 off;
++	int ret;
++
++	c = devm_kzalloc(dev, sizeof(*c), GFP_KERNEL);
++	if (!c)
++		return -ENOMEM;
++	c->dev = dev;
++
++	/* the word the modem keeps in the shared memory */
++	mem = of_parse_phandle(dev->of_node, "memory-region", 0);
++	if (!mem)
++		return dev_err_probe(dev, -EINVAL, "no memory-region\n");
++	ret = of_address_to_resource(mem, 0, &res);
++	of_node_put(mem);
++	if (ret)
++		return ret;
++	ret = of_property_read_u32(dev->of_node, "htc,vbus-offset", &off);
++	if (ret || off & 3 || off + 4 > resource_size(&res))
++		return dev_err_probe(dev, -EINVAL, "bad htc,vbus-offset\n");
++	c->vbus = devm_ioremap(dev, res.start + off, 4);
++	if (!c->vbus)
++		return -ENOMEM;
++
++	/* as they are: asking for the pins must not change them */
++	c->enable = devm_gpiod_get_optional(dev, "enable", GPIOD_ASIS);
++	if (IS_ERR(c->enable))
++		return dev_err_probe(dev, PTR_ERR(c->enable), "enable pin\n");
++	c->iset = devm_gpiod_get_optional(dev, "iset", GPIOD_ASIS);
++	if (IS_ERR(c->iset))
++		return dev_err_probe(dev, PTR_ERR(c->iset), "iset pin\n");
++
++	INIT_DELAYED_WORK(&c->work, htcleo_chg_work);
++	platform_set_drvdata(pdev, c);
++
++	cfg.drv_data = c;
++	cfg.fwnode = dev_fwnode(dev);
++	cfg.supplied_to = htcleo_chg_supplicants;
++	cfg.num_supplicants = ARRAY_SIZE(htcleo_chg_supplicants);
++	c->psy = devm_power_supply_register(dev, &htcleo_chg_desc, &cfg);
++	if (IS_ERR(c->psy))
++		return PTR_ERR(c->psy);
++
++	ret = devm_add_action_or_reset(dev, htcleo_chg_stop, c);
++	if (ret)
++		return ret;
++	queue_delayed_work(system_freezable_wq, &c->work, 0);
++	dev_info(dev, "watching the cable%s\n", manage ? ", managing the charge" : "");
++	return 0;
++}
++
++/* Reboot or power off: leave the charger the way the firmware has it, on */
++static void htcleo_chg_shutdown(struct platform_device *pdev)
++{
++	struct htcleo_chg *c = platform_get_drvdata(pdev);
++
++	cancel_delayed_work_sync(&c->work);
++	if (c->hw_touched)
++		htcleo_chg_drive(c, true);
++}
++
++static const struct of_device_id htcleo_chg_of_match[] = {
++	{ .compatible = "htc,leo-charger" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, htcleo_chg_of_match);
++
++static struct platform_driver htcleo_chg_driver = {
++	.driver = {
++		.name = "htcleo-charger",
++		.of_match_table = htcleo_chg_of_match,
++	},
++	.probe = htcleo_chg_probe,
++	.shutdown = htcleo_chg_shutdown,
++};
++module_platform_driver(htcleo_chg_driver);
++
++MODULE_DESCRIPTION("HTC HD2 charger: cable detection and charge control");
++MODULE_LICENSE("GPL");
