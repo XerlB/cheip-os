@@ -1,0 +1,22 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: htc-leo: Wi-Fi host-wake interrupt is a high level
+
+The BCM4329 asserts its host-wake line until the host has read the chip's
+status; a falling edge alone misses an event that arrives while the line
+is still low (the line was seen stuck low after a driver reload, and the
+first firmware command then timed out). Downstream (board-htcleo-wifi.c)
+uses IORESOURCE_IRQ_HIGHLEVEL. Needs the level interrupt support of the
+pinctrl-qsd8250 patch before this one. brcmfmac programs the chip for an
+active high pin when the flag says high.
+---
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -444,7 +444,7 @@
+ 		compatible = "brcm,bcm4329-fmac";
+ 		reg = <1>;
+ 		interrupt-parent = <&gpio>;
+-		interrupts = <152 IRQ_TYPE_EDGE_FALLING>;
++		interrupts = <152 IRQ_TYPE_LEVEL_HIGH>;
+ 		interrupt-names = "host-wake";
+ 		pinctrl-names = "default";
+ 		pinctrl-0 = <&wlan_irq_default>;

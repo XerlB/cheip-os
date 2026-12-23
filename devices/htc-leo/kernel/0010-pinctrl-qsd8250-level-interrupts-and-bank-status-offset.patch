@@ -1,0 +1,96 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] pinctrl: qsd8250: level interrupts, and the right status register for GPIO 122-152
+
+Two defects of the GPIO interrupt code, both met on the Wi-Fi chip's
+host-wake line (GPIO 152):
+
+- The interrupt status register of the bank 122-152 was listed at offset
+  0x103, an address that is not word aligned. The read goes out as four
+  byte reads from 0x103 to 0x106 and the value is a mix of the previous
+  bank's top byte and three bytes of the right register, so the bits of
+  GPIO 144, 145 ... are reported as the status of GPIO 152 and 145.
+  Every interrupt of this bank was delivered to both lines (the headset
+  jack counter equalled the Wi-Fi one in /proc/interrupts). The bank
+  above uses 0x108, the one before 0x100: this one is 0x104.
+- Level interrupts were refused (-EINVAL). The TLMM block has them: the
+  INT_EDGE bit at 0 selects "level" instead of "edge", INT_POS selects
+  high or low, as in the downstream msm gpio driver. The BCM4329 drives
+  its host-wake line with a level that stays until the host has read the
+  chip's status: with the falling edge only, an interrupt asserted while
+  the line is already low is never seen (measured on the phone: after a
+  driver reload the line stays low and the first firmware command times
+  out, one reload out of two).
+  The polarity re-arm in the ack handler is made for edges (it turns
+  "falling" into "rising" while the line is low); it is skipped for level
+  interrupts.
+---
+--- a/drivers/pinctrl/qcom/pinctrl-qsd8250.c
++++ b/drivers/pinctrl/qcom/pinctrl-qsd8250.c
+@@ -82,7 +82,7 @@
+ 	  REGION_GPIO1, REGION_CFG1,  95, 103 },
+ 	{ 0x10, 0x60, 0x100, 0xE0, 0xC0, 0x80, 0xA0, 0x30, 0x114,
+ 	  REGION_GPIO1, REGION_CFG1, 104, 121 },
+-	{ 0x14, 0x64, 0x103, 0xE4, 0xC4, 0x84, 0xA4, 0x34, 0x118,
++	{ 0x14, 0x64, 0x104, 0xE4, 0xC4, 0x84, 0xA4, 0x34, 0x118,
+ 	  REGION_GPIO1, REGION_CFG1, 122, 152 },
+ 	{ 0x18, 0x68, 0x108, 0xE8, 0xC8, 0x88, 0xA8, 0x38, 0x11c,
+ 	  REGION_GPIO1, REGION_CFG1, 153, 164 },
+@@ -350,7 +350,11 @@
+ 
+ 	clr = bank_reg(pc, b, b->io_region, b->int_clear_off);
+ 	writel(bit, clr);
+-	qsd8250_update_both_edge_detect(pc, b, bit);
++
++	/* the polarity trick is for edges; on a level interrupt it would
++	 * turn "line low" into "line high" while the chip still asserts it */
++	if (!irqd_is_level_type(d))
++		qsd8250_update_both_edge_detect(pc, b, bit);
+ }
+ 
+ static int qsd8250_irq_set_type(struct irq_data *d, unsigned int type)
+@@ -359,26 +363,30 @@
+ 	const struct msm_gpio_bank_desc *b;
+ 	void __iomem *edge, *pos;
+ 	unsigned long flags;
++	bool level = type & IRQ_TYPE_LEVEL_MASK;
+ 	u32 bit, e, p;
+ 
+ 	b = bank_for_gpio(d->hwirq, &bit);
+ 	if (!b)
+ 		return -EINVAL;
+ 
+-	if (type & IRQ_TYPE_LEVEL_MASK)
+-		return -EINVAL;
+-
+ 	edge = bank_reg(pc, b, b->io_region, b->int_edge_off);
+ 	pos  = bank_reg(pc, b, b->io_region, b->int_pos_off);
+ 
+ 	raw_spin_lock_irqsave(&pc->lock, flags);
+-	e = readl(edge) | bit;
++	/* INT_EDGE: 1 = detect edges, 0 = detect a level (as in the
++	 * downstream msm gpio driver); INT_POS: 1 = rising / high */
++	e = readl(edge);
++	if (level)
++		e &= ~bit;
++	else
++		e |= bit;
+ 	writel(e, edge);
+ 
+ 	p = readl(pos);
+-	if (type == IRQ_TYPE_EDGE_RISING)
++	if (type == IRQ_TYPE_EDGE_RISING || type == IRQ_TYPE_LEVEL_HIGH)
+ 		p |= bit;
+-	else if (type == IRQ_TYPE_EDGE_FALLING)
++	else if (type == IRQ_TYPE_EDGE_FALLING || type == IRQ_TYPE_LEVEL_LOW)
+ 		p &= ~bit;
+ 	writel(p, pos);
+ 	raw_spin_unlock_irqrestore(&pc->lock, flags);
+@@ -386,7 +394,7 @@
+ 	if (type == IRQ_TYPE_EDGE_BOTH)
+ 		qsd8250_update_both_edge_detect(pc, b, bit);
+ 
+-	irq_set_handler_locked(d, handle_edge_irq);
++	irq_set_handler_locked(d, level ? handle_level_irq : handle_edge_irq);
+ 	return 0;
+ }
+ 
