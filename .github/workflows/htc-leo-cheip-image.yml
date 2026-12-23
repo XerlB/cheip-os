@@ -110,8 +110,12 @@ jobs:
           new = ('            if key in ret and key in ("provides", "depends"):\n'
                  '                ret[key] = ret[key] + " " + line[2:]\n'
                  '                continue\n') + old
-          assert old in s, "pmbootstrap changed: patch no longer needed or wrong"
-          open(p, "w").write(s.replace(old, new, 1))
+          # Since 23 Dec 2026 pmbootstrap does this itself (3.13.1): then there is
+          # nothing to patch.
+          if old in s:
+              open(p, "w").write(s.replace(old, new, 1))
+          else:
+              assert "specified twice" in s and '["provides", "depends"]' in s, "pmbootstrap changed in an unexpected way"
           PY
           mkdir -p "$HOME/.local/bin"
           ln -s "$HOME/pmbootstrap/pmbootstrap.py" "$HOME/.local/bin/pmbootstrap"
