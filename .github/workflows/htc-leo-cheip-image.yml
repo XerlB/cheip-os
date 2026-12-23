@@ -10,7 +10,7 @@ name: HD2 Cheip OS image
 on:
   workflow_dispatch:
   push:
-    branches: [port/htc-leo, test/htc-leo-image6, test/htc-leo-image7]
+    branches: [port/htc-leo, test/htc-leo-image6, test/htc-leo-image7, test/htc-leo-image8]
     paths:
       - ".github/workflows/htc-leo-cheip-image.yml"
       - "devices/htc-leo/pkg/**"
