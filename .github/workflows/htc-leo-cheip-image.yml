@@ -99,6 +99,20 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq git openssl python3 kpartx xz-utils android-sdk-libsparse-utils
           git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git "$HOME/pmbootstrap"
+          # Alpine edge of 23 Dec 2026 has an APKINDEX block with two "p:" lines
+          # (ocaml-compiler-libs); pmbootstrap stops on it. Merge the repeated
+          # provides/depends of a block instead of failing.
+          python3 - <<'PY'
+          import os, re
+          p = os.path.expanduser("~/pmbootstrap/pmb/core/apk_package.py")
+          s = open(p).read()
+          old = '            if key in ret:\n                raise RuntimeError(f"Key {key} specified twice in block: {ret}")\n'
+          new = ('            if key in ret and key in ("provides", "depends"):\n'
+                 '                ret[key] = ret[key] + " " + line[2:]\n'
+                 '                continue\n') + old
+          assert old in s, "pmbootstrap changed: patch no longer needed or wrong"
+          open(p, "w").write(s.replace(old, new, 1))
+          PY
           mkdir -p "$HOME/.local/bin"
           ln -s "$HOME/pmbootstrap/pmbootstrap.py" "$HOME/.local/bin/pmbootstrap"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
