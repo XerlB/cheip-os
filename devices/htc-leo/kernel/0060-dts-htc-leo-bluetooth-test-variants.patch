@@ -1,0 +1,144 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: htc-leo: Bluetooth test variants (BCM4329 on UART1DM)
+
+Two extra device trees, the normal one is not touched (default off):
+
+ - qcom-qsd8250-htc-leo-bt.dtb: the BCM4329 Bluetooth chip as a serdev child
+   of UART1DM, driven by hci_uart (the "brcm" protocol, already built in).
+   Pins GPIO 43..46 in function 2, BT_REG_ON GPIO 128, BT_RST_N GPIO 146,
+   BT_WAKE GPIO 57. The UART node gets the v1.3 compatible so msm_serial
+   uses the UARTDM registers, and its clock is the modem's number 78 for both
+   "core" and "iface".
+ - qcom-qsd8250-htc-leo-btuart.dtb: same without the chip node, so the port
+   shows up as /dev/ttyMSM0 and its real baud rate can be measured.
+
+The patch RAM file brcm/BCM4329B1.hcd is a vendor file and is not in git.
+---
+diff --git a/arch/arm/boot/dts/qcom/Makefile b/arch/arm/boot/dts/qcom/Makefile
+index 6c0b82a..94e282e 100644
+--- pa/arch/arm/boot/dts/qcom/Makefile
++++ pb/arch/arm/boot/dts/qcom/Makefile
+@@ -57,6 +57,8 @@ dtb-$(CONFIG_ARCH_QCOM) += \
+ 	qcom-msm8974pro-sony-xperia-shinano-leo.dtb \
+ 	qcom-mdm9615-wp8548-mangoh-green.dtb \
+ 	qcom-qsd8250-htc-leo.dtb \
++	qcom-qsd8250-htc-leo-bt.dtb \
++	qcom-qsd8250-htc-leo-btuart.dtb \
+ 	qcom-qsd8250-htc-passion.dtb \
+ 	qcom-sdx55-mtp.dtb \
+ 	qcom-sdx55-t55.dtb \
+diff --git a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo-bt.dts b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo-bt.dts
+new file mode 100644
+index 0000000..db88040
+--- /dev/null
++++ pb/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo-bt.dts
+@@ -0,0 +1,89 @@
++// SPDX-License-Identifier: BSD-3-Clause
++/*
++ * HTC HD2 with Bluetooth switched on (test variant).
++ *
++ * This is the normal HD2 device tree plus the Bluetooth half of the BCM4329
++ * chip (the Wi-Fi half is already in qcom-qsd8250-htc-leo.dts). It is a
++ * separate file on purpose: the phone keeps booting the normal one, and
++ * this one is tried by pointing the `devicetree` line of the boot entry at
++ * it. When Bluetooth is proven on the phone, move the nodes below into the
++ * normal file.
++ *
++ * Facts used here come from the HTC downstream kernels (board-htcleo.c and
++ * board-htcleo-rfkill.c):
++ *   - the chip talks HCI on the UART1DM block (0xa0200000), pins GPIO 43..46
++ *     in TLMM function 2 (RTS, CTS, RX, TX), with hardware flow control;
++ *   - BT_RESET_N is GPIO 146 and BT_SHUTDOWN_N (BT_REG_ON) is GPIO 128: the
++ *     chip runs when both are high;
++ *   - BT_CHIP_WAKE (host asks the chip to stay awake) is GPIO 57 and
++ *     BT_HOST_WAKE (chip asks the host) is GPIO 37;
++ *   - the chip starts at 115200 baud and needs its patch RAM file
++ *     (brcm/BCM4329B1.hcd) before the radio works. That file is a vendor
++ *     blob and is not in this repository.
++ */
++
++#include "qcom-qsd8250-htc-leo.dts"
++
++&gpio {
++	/*
++	 * Pins of the Bluetooth UART. Function 2 hands them to UART1DM; the
++	 * pull and drive values are the ones the HTC kernel used.
++	 */
++	bt_uart_default: bt-uart-default {
++		rts-tx-pins {
++			pins = "gpio43", "gpio46";
++			function = "func2";
++			bias-disable;
++			drive-strength = <8>;
++		};
++
++		cts-rx-pins {
++			pins = "gpio44", "gpio45";
++			function = "func2";
++			bias-pull-up;
++			drive-strength = <8>;
++		};
++	};
++};
++
++&uartdm1 {
++	/*
++	 * The dtsi says only "qcom,msm-uartdm": the driver then treats the
++	 * block as a plain UART and reads the wrong registers. v1.3 is the
++	 * generation of the other Snapdragons with this block; the driver
++	 * handles 1.1 to 1.3 the same way.
++	 */
++	compatible = "qcom,msm-uartdm-v1.3", "qcom,msm-uartdm";
++
++	/*
++	 * The UART1DM block has one clock: the modem's number 78 (UART1DM in
++	 * the UEFI clock table; 80 is UART2DM). The driver wants a "core" and
++	 * an "iface" clock, so both are the same one.
++	 */
++	clocks = <&qsd8250_clk 6>, <&qsd8250_clk 6>;
++
++	pinctrl-names = "default";
++	pinctrl-0 = <&bt_uart_default>;
++
++	status = "okay";
++
++	bt: bluetooth {
++		compatible = "brcm,bcm4329-bt";
++
++		/* BT_REG_ON */
++		shutdown-gpios = <&gpio 128 GPIO_ACTIVE_HIGH>;
++		/* BT_RST_N, low resets the chip */
++		reset-gpios = <&gpio 146 GPIO_ACTIVE_LOW>;
++		/* BT_WAKE: held high while the chip is in use */
++		device-wakeup-gpios = <&gpio 57 GPIO_ACTIVE_HIGH>;
++
++		/*
++		 * Not set on purpose, to add one at a time once the chip answers:
++		 *   max-speed = <921600>;   (the HTC Android 3.0 kernel used this
++		 *                            speed; the patch RAM is always loaded at
++		 *                            115200)
++		 *   interrupts-extended = <&gpio 37 IRQ_TYPE_EDGE_FALLING>;
++		 *   interrupt-names = "host-wakeup";   (low power mode)
++		 */
++	};
++};
+diff --git a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo-btuart.dts b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo-btuart.dts
+new file mode 100644
+index 0000000..37c1abd
+--- /dev/null
++++ pb/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo-btuart.dts
+@@ -0,0 +1,14 @@
++// SPDX-License-Identifier: BSD-3-Clause
++/*
++ * HTC HD2: the Bluetooth UART alone, as /dev/ttyMSM0 (measuring variant).
++ *
++ * Same as qcom-qsd8250-htc-leo-bt.dts but without the Bluetooth chip node,
++ * so Linux does not power the chip or claim the port. The port then shows
++ * up as a normal serial device and its real speed can be measured by timing
++ * a write (see devices/htc-leo/BLUETOOTH-GPS-CAMERA.md). The speed matters
++ * because the modem owns the UART clock and Linux cannot set it.
++ */
++
++#include "qcom-qsd8250-htc-leo-bt.dts"
++
++/delete-node/ &bt;

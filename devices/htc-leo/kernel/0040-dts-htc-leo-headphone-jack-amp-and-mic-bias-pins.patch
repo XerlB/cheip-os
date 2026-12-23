@@ -1,0 +1,70 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: htc-leo: headphone jack switch, amplifier and mic bias pins
+
+Audio step 0, nothing that makes a sound:
+
+- headset-jack: pin 145 as a gpio-keys switch (SW_HEADPHONE_INSERT, low =
+  plug in, as the downstream HTC driver reads it). Input only.
+- regulator-headphone-amp (pin 157) and regulator-mic-bias (pin 158): the
+  two audio enable pins of the board file, written down as fixed regulators
+  and left disabled, so they cost nothing until the DSP audio path exists.
+---
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -394,3 +394,56 @@
+ 		pinctrl-0 = <&wlan_irq_default>;
+ 	};
+ };
++
++/*
++ * Audio, step 0: only the parts that can be checked without making any sound.
++ * The sound path itself (speaker, microphone, headset codec) runs through the
++ * modem's DSP and is not in this kernel yet, see devices/htc-leo/AUDIO.md.
++ */
++/ {
++	/*
++	 * 3.5 mm jack detect. Pin 145 is low while a plug is in: the downstream
++	 * HTC driver reads "state = !gpio_get_value(145)". Seen from user space as
++	 * a switch (evtest: SW_HEADPHONE_INSERT); nothing is driven.
++	 */
++	headset-jack {
++		compatible = "gpio-keys";
++
++		jack {
++			label = "Headphone jack";
++			linux,input-type = <EV_SW>;
++			linux,code = <SW_HEADPHONE_INSERT>;
++			gpios = <&gpio 145 GPIO_ACTIVE_LOW>;
++			debounce-interval = <200>;
++		};
++	};
++
++	/*
++	 * Headphone amplifier enable (AUD_JACKHP_EN, pin 157, high = on). Off
++	 * and disabled: nothing uses it until the DSP audio path exists. Set
++	 * status = "okay" only to test the pin by itself, with no sound playing.
++	 */
++	headphone_amp: regulator-headphone-amp {
++		compatible = "regulator-fixed";
++		regulator-name = "headphone-amp";
++		gpios = <&gpio 157 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		status = "disabled";
++	};
++
++	/*
++	 * Microphone bias supply (AUD_2V5_EN, pin 158, high = on, 2.5 V rail).
++	 * The downstream driver waits 60 ms after switching it on. Off and
++	 * disabled for the same reason.
++	 */
++	mic_bias: regulator-mic-bias {
++		compatible = "regulator-fixed";
++		regulator-name = "mic-bias";
++		regulator-min-microvolt = <2500000>;
++		regulator-max-microvolt = <2500000>;
++		gpios = <&gpio 158 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		startup-delay-us = <60000>;
++		status = "disabled";
++	};
++};

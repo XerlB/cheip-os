@@ -1,0 +1,33 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: htc-leo: microp sensors node
+
+Child of the microp backlight node. The mount matrix is a first guess taken
+from the downstream chip layout; it has to be measured on the phone.
+---
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -233,6 +233,24 @@
+ 		backlight@66 {
+ 			compatible = "htc,leo-microp-backlight";
+ 			reg = <0x66>;
++
++			/*
++			 * Accelerometer (Bosch BMA150), ambient light and proximity
++			 * sensors: also behind the microp. No interrupt used yet (the
++			 * chip's line is GPIO 90).
++			 *
++			 * mount-matrix: how to turn the chip's axes into the phone's
++			 * (x to the right, y to the top, z out of the screen). First
++			 * guess, NOT measured: the "layout 1" the downstream board file
++			 * names (chip_layout = 1 in HTCLEO_LAYOUTS). The port README
++			 * tells how to measure it with three poses.
++			 */
++			sensors {
++				compatible = "htc,leo-microp-sensors";
++				mount-matrix = "0", "-1", "0",
++					       "1", "0", "0",
++					       "0", "0", "-1";
++			};
+ 		};
+ 
+ 		touchscreen@15 {

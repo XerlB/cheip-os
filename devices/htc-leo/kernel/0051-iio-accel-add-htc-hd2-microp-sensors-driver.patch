@@ -1,0 +1,558 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] iio: accel: add the HTC HD2 microp sensors driver
+
+The BMA150 accelerometer, the ambient light sensor and the Capella proximity
+sensor of the HD2 are all reached through commands of the microp chip (I2C
+0x66), not directly. One IIO device with:
+
+  in_accel_{x,y,z}_raw, in_accel_scale, in_mount_matrix
+  in_illuminance_raw (ADC, 0..1023) and in_illuminance_input (estimated lux)
+  in_proximity_raw (1 near, 0 far)
+
+so the Cheip shell finds the accelerometer (auto-rotate) and the light sensor
+(adaptive brightness) with no special code. Command numbers come from the
+downstream HD2 kernel (board-htcleo-microp.h, bma150_spi.c, board-htcleo-ls.c).
+Each sensor is powered on at the first read and off after 5 s without reads.
+---
+--- a/drivers/iio/accel/Kconfig
++++ b/drivers/iio/accel/Kconfig
+@@ -518,6 +518,18 @@
+ 	  Say yes here to enable the Kionix KXSD9 accelerometer
+ 	  I2C transport channel.
+ 
++config HTCLEO_MICROP_SENSORS
++	tristate "HTC HD2 accelerometer, light and proximity sensors (microp)"
++	depends on I2C && OF
++	help
++	  Say Y here for the Bosch BMA150 accelerometer, the ambient light
++	  sensor and the proximity sensor of the HTC HD2, which all sit behind
++	  the microp chip on I2C. They show up as one IIO device. The device
++	  tree node is a child of the microp backlight node.
++
++	  To compile this driver as a module, choose M here: the module will
++	  be called htcleo_microp_sensors.
++
+ config KXCJK1013
+ 	tristate "Kionix 3-Axis Accelerometer Driver"
+ 	depends on I2C
+--- a/drivers/iio/accel/Makefile
++++ b/drivers/iio/accel/Makefile
+@@ -46,6 +46,7 @@
+ obj-$(CONFIG_FXLS8962AF_I2C)	+= fxls8962af-i2c.o
+ obj-$(CONFIG_FXLS8962AF_SPI)	+= fxls8962af-spi.o
+ obj-$(CONFIG_HID_SENSOR_ACCEL_3D) += hid-sensor-accel-3d.o
++obj-$(CONFIG_HTCLEO_MICROP_SENSORS) += htcleo_microp_sensors.o
+ obj-$(CONFIG_IIO_KX022A)	+= kionix-kx022a.o
+ obj-$(CONFIG_IIO_KX022A_I2C)	+= kionix-kx022a-i2c.o
+ obj-$(CONFIG_IIO_KX022A_SPI)	+= kionix-kx022a-spi.o
+--- /dev/null
++++ b/drivers/iio/accel/htcleo_microp_sensors.c
+@@ -0,0 +1,508 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Sensors of the HTC HD2 (Leo) that sit behind the "microp" ATmega chip
++ * (I2C address 0x66): the Bosch BMA150 accelerometer, the ambient light
++ * sensor and the proximity sensor (Capella CM3602). One IIO device carries
++ * all three, because they all share the one I2C client of the microp.
++ *
++ * The microp answers a small command set (numbers of the downstream
++ * board-htcleo-microp.h, bma150_spi.c, board-htcleo-ls.c, GPL-2.0):
++ *
++ *  0x30  read   2 bytes   firmware version (the phone used here: 05 14)
++ *  0x21  write  1 byte    connect (1) / disconnect (0) the SPI bus to the BMA150
++ *  0x73  write  2 bytes   BMA150 register write: {register, value}
++ *  0x74  write  1 byte    BMA150 register read request: {register}
++ *  0x75  read   2 bytes   ... its answer: {?, value}
++ *  0x76  write  1 byte    acceleration read request: {1}
++ *  0x77/78/79 read 2 bytes  ... X, Y, Z as {MSB, LSB}, 10 bits left aligned
++ *  0x33  read   2 bytes   ambient light, ADC 0..1023, MSB first
++ *  0x83  read   3 bytes   input pins; byte 1 bit 0 is the proximity sensor
++ *                         (1 = far, 0 = near)
++ *  0x90/0x91 write 2 bytes  power rails of the sensors on / off, a mask:
++ *                         bit 0 proximity LED, bit 1 sensor supply (the
++ *                         downstream driver switches bit 1 on for both the
++ *                         light and the proximity sensor)
++ *
++ * The microp is a small microcontroller: it NAKs while busy, so every
++ * transfer is retried a few times, like downstream does.
++ *
++ * Nothing here is switched on at probe time except to identify the BMA150.
++ * Each sensor is powered on when user space first reads it and powered off
++ * again after a few idle seconds.
++ *
++ * Proximity is read on demand (no interrupt yet; the chip's interrupt line is
++ * GPIO 90, see the README of the port).
++ */
++#include <linux/delay.h>
++#include <linux/i2c.h>
++#include <linux/iio/iio.h>
++#include <linux/jiffies.h>
++#include <linux/module.h>
++#include <linux/mod_devicetable.h>
++#include <linux/mutex.h>
++#include <linux/platform_device.h>
++#include <linux/workqueue.h>
++
++#define MICROP_RCMD_VERSION		0x30
++#define MICROP_RCMD_LSENSOR		0x33
++#define MICROP_WCMD_SPI_EN		0x21
++#define MICROP_WCMD_GSENSOR_REG		0x73
++#define MICROP_WCMD_GSENSOR_REG_REQ	0x74
++#define MICROP_RCMD_GSENSOR_REG_DATA	0x75
++#define MICROP_WCMD_GSENSOR_DATA_REQ	0x76
++#define MICROP_RCMD_GSENSOR_X		0x77	/* Y is 0x78, Z is 0x79 */
++#define MICROP_RCMD_GPIO_STATUS		0x83
++#define MICROP_WCMD_GPO_EN		0x90
++#define MICROP_WCMD_GPO_DIS		0x91
++
++#define PS_PWR_ON			BIT(0)
++#define LS_PWR_ON			BIT(1)
++
++/* BMA150 registers */
++#define BMA150_CHIP_ID_REG		0x00
++#define BMA150_VERSION_REG		0x01
++#define BMA150_CTRL_REG			0x0a	/* bit 0: sleep */
++#define BMA150_RANGE_BW_REG		0x14	/* bits 4:3 range, 2:0 bandwidth */
++#define BMA150_CONF2_REG		0x15	/* bit 3: shadow disable */
++#define BMA150_CHIP_ID			0x02
++
++/* range +-2 g: 256 counts per g, so 9.80665 / 256 m/s^2 per count */
++#define BMA150_SCALE_MICRO		38307
++/* bandwidth 50 Hz (what the downstream user space asks for) */
++#define BMA150_BW_50HZ			1
++/* a new bandwidth setting needs about 2 samples at 50 Hz */
++#define BMA150_WAKE_MS			50
++/* the three axes are read one after the other by user space: one sample */
++#define SAMPLE_CACHE_MS			30
++
++/* Light and proximity circuits: settling time after power on (a guess) */
++#define SENSOR_SETTLE_MS		100
++/* power a sensor off when nobody read it for this long */
++#define IDLE_MS				5000
++
++/* ADC steps of the downstream light driver and the lux values Android uses
++ * for the same ten levels. This is an estimate: nothing here is calibrated. */
++static const u16 als_adc[10] = { 0, 5, 20, 70, 150, 240, 330, 425, 515, 590 };
++static const u16 als_lux[10] = { 0, 10, 160, 225, 320, 640, 1280, 2600, 5800, 10000 };
++
++struct leo_sens {
++	struct i2c_client *client;
++	struct mutex lock;
++	struct delayed_work idle;
++	struct iio_mount_matrix orientation;
++
++	bool accel_on, als_on, ps_on, rail_on;
++	unsigned long accel_used, als_used, ps_used;
++	unsigned long sample_time;
++	bool have_sample;
++	s16 xyz[3];
++};
++
++/* ---- the microp ------------------------------------------------------ */
++
++static int leo_write(struct leo_sens *s, u8 cmd, const u8 *data, u8 len)
++{
++	int ret = -EIO, i;
++
++	for (i = 0; i < 5; i++) {
++		usleep_range(1000, 2000);
++		ret = i2c_smbus_write_i2c_block_data(s->client, cmd, len, data);
++		if (ret >= 0)
++			return 0;
++		msleep(5);
++	}
++	return ret;
++}
++
++static int leo_read(struct leo_sens *s, u8 cmd, u8 *data, u8 len)
++{
++	int ret = -EIO, i;
++
++	for (i = 0; i < 5; i++) {
++		usleep_range(1000, 2000);
++		ret = i2c_smbus_read_i2c_block_data(s->client, cmd, len, data);
++		if (ret == len)
++			return 0;
++		if (ret >= 0)
++			ret = -EIO;
++		msleep(5);
++	}
++	return ret;
++}
++
++static int leo_gpo(struct leo_sens *s, u16 mask, bool on)
++{
++	u8 d[2] = { mask >> 8, mask & 0xff };
++
++	return leo_write(s, on ? MICROP_WCMD_GPO_EN : MICROP_WCMD_GPO_DIS, d, 2);
++}
++
++/* ---- BMA150 through the microp ---------------------------------------- */
++
++static int bma_read_reg(struct leo_sens *s, u8 reg, u8 *val)
++{
++	u8 d[2];
++	int ret;
++
++	ret = leo_write(s, MICROP_WCMD_GSENSOR_REG_REQ, &reg, 1);
++	if (ret)
++		return ret;
++	ret = leo_read(s, MICROP_RCMD_GSENSOR_REG_DATA, d, 2);
++	if (ret)
++		return ret;
++	*val = d[1];
++	return 0;
++}
++
++static int bma_write_reg(struct leo_sens *s, u8 reg, u8 val)
++{
++	u8 d[2] = { reg, val };
++
++	return leo_write(s, MICROP_WCMD_GSENSOR_REG, d, 2);
++}
++
++static int bma_set_sleep(struct leo_sens *s, bool sleep)
++{
++	u8 v;
++	int ret;
++
++	ret = bma_read_reg(s, BMA150_CTRL_REG, &v);
++	if (ret)
++		return ret;
++	return bma_write_reg(s, BMA150_CTRL_REG, (v & 0xfe) | sleep);
++}
++
++static int accel_power(struct leo_sens *s, bool on)
++{
++	u8 spi = on;
++	int ret;
++
++	if (on) {
++		ret = leo_write(s, MICROP_WCMD_SPI_EN, &spi, 1);
++		if (ret)
++			return ret;
++		ret = bma_set_sleep(s, false);
++		if (ret)
++			return ret;
++		msleep(BMA150_WAKE_MS);
++		s->accel_on = true;
++		s->have_sample = false;
++		return 0;
++	}
++	ret = bma_set_sleep(s, true);
++	leo_write(s, MICROP_WCMD_SPI_EN, &spi, 1);
++	s->accel_on = false;
++	return ret;
++}
++
++/* one 10-bit signed sample of x, y and z */
++static int accel_sample(struct leo_sens *s)
++{
++	u8 d[2];
++	u8 req = 1;
++	int i, ret;
++
++	if (!s->accel_on) {
++		ret = accel_power(s, true);
++		if (ret)
++			return ret;
++	}
++	s->accel_used = jiffies;
++	if (s->have_sample && time_before(jiffies, s->sample_time + msecs_to_jiffies(SAMPLE_CACHE_MS)))
++		return 0;
++
++	ret = leo_write(s, MICROP_WCMD_GSENSOR_DATA_REQ, &req, 1);
++	if (ret)
++		return ret;
++	for (i = 0; i < 3; i++) {
++		ret = leo_read(s, MICROP_RCMD_GSENSOR_X + i, d, 2);
++		if (ret)
++			return ret;
++		s->xyz[i] = sign_extend32((d[0] << 2) | (d[1] >> 6), 9);
++	}
++	s->sample_time = jiffies;
++	s->have_sample = true;
++	return 0;
++}
++
++/* ---- light and proximity ----------------------------------------------- */
++
++/* the sensor supply (bit 1) is shared by the light and the proximity sensor */
++static int rail_update(struct leo_sens *s)
++{
++	bool want = s->als_on || s->ps_on;
++	int ret;
++
++	if (want == s->rail_on)
++		return 0;
++	ret = leo_gpo(s, LS_PWR_ON, want);
++	if (!ret)
++		s->rail_on = want;
++	return ret;
++}
++
++static int als_read(struct leo_sens *s, int *adc)
++{
++	u8 d[2];
++	int ret;
++
++	if (!s->als_on) {
++		s->als_on = true;
++		ret = rail_update(s);
++		if (ret) {
++			s->als_on = false;
++			return ret;
++		}
++		msleep(SENSOR_SETTLE_MS);
++	}
++	s->als_used = jiffies;
++	ret = leo_read(s, MICROP_RCMD_LSENSOR, d, 2);
++	if (ret)
++		return ret;
++	*adc = (d[0] << 8) | d[1];
++	return 0;
++}
++
++static int als_to_lux(int adc)
++{
++	int i;
++
++	if (adc >= als_adc[9])
++		return als_lux[9];
++	for (i = 1; i < 10; i++)
++		if (adc < als_adc[i])
++			break;
++	return als_lux[i - 1] + (adc - als_adc[i - 1]) * (als_lux[i] - als_lux[i - 1]) /
++	       (als_adc[i] - als_adc[i - 1]);
++}
++
++static int ps_read(struct leo_sens *s, int *near)
++{
++	u8 d[3];
++	int ret;
++
++	if (!s->ps_on) {
++		ret = leo_gpo(s, PS_PWR_ON, true);
++		if (ret)
++			return ret;
++		s->ps_on = true;
++		ret = rail_update(s);
++		if (ret)
++			return ret;
++		msleep(SENSOR_SETTLE_MS);
++	}
++	s->ps_used = jiffies;
++	ret = leo_read(s, MICROP_RCMD_GPIO_STATUS, d, 3);
++	if (ret)
++		return ret;
++	*near = !(d[1] & 1);
++	return 0;
++}
++
++/* ---- power off when idle ------------------------------------------------ */
++
++static bool idle_for(unsigned long used)
++{
++	return time_after(jiffies, used + msecs_to_jiffies(IDLE_MS));
++}
++
++static void leo_idle_work(struct work_struct *work)
++{
++	struct leo_sens *s = container_of(work, struct leo_sens, idle.work);
++
++	mutex_lock(&s->lock);
++	if (s->accel_on && idle_for(s->accel_used))
++		accel_power(s, false);
++	if (s->als_on && idle_for(s->als_used))
++		s->als_on = false;
++	if (s->ps_on && idle_for(s->ps_used)) {
++		leo_gpo(s, PS_PWR_ON, false);
++		s->ps_on = false;
++	}
++	rail_update(s);
++	if (s->accel_on || s->als_on || s->ps_on)
++		schedule_delayed_work(&s->idle, msecs_to_jiffies(IDLE_MS));
++	mutex_unlock(&s->lock);
++}
++
++/* ---- IIO ------------------------------------------------------------------ */
++
++static int leo_read_raw(struct iio_dev *indio_dev, struct iio_chan_spec const *chan,
++			int *val, int *val2, long mask)
++{
++	struct leo_sens *s = iio_priv(indio_dev);
++	int ret = 0, adc;
++
++	if (mask == IIO_CHAN_INFO_SCALE && chan->type == IIO_ACCEL) {
++		*val = 0;
++		*val2 = BMA150_SCALE_MICRO;
++		return IIO_VAL_INT_PLUS_MICRO;
++	}
++
++	mutex_lock(&s->lock);
++	switch (chan->type) {
++	case IIO_ACCEL:
++		ret = accel_sample(s);
++		if (!ret)
++			*val = s->xyz[chan->address];
++		break;
++	case IIO_LIGHT:
++		ret = als_read(s, &adc);
++		if (!ret)
++			*val = mask == IIO_CHAN_INFO_PROCESSED ? als_to_lux(adc) : adc;
++		break;
++	case IIO_PROXIMITY:
++		ret = ps_read(s, val);
++		break;
++	default:
++		ret = -EINVAL;
++	}
++	if (s->accel_on || s->als_on || s->ps_on)
++		schedule_delayed_work(&s->idle, msecs_to_jiffies(IDLE_MS));
++	mutex_unlock(&s->lock);
++
++	return ret ? ret : IIO_VAL_INT;
++}
++
++static const struct iio_mount_matrix *leo_get_mount_matrix(const struct iio_dev *indio_dev,
++							   const struct iio_chan_spec *chan)
++{
++	struct leo_sens *s = iio_priv(indio_dev);
++
++	return &s->orientation;
++}
++
++/* in_mount_matrix is what the Cheip shell reads, in_accel_mount_matrix what
++ * iio-sensor-proxy and most other drivers use */
++static const struct iio_chan_spec_ext_info leo_ext_info[] = {
++	IIO_MOUNT_MATRIX(IIO_SHARED_BY_DIR, leo_get_mount_matrix),
++	IIO_MOUNT_MATRIX(IIO_SHARED_BY_TYPE, leo_get_mount_matrix),
++	{ }
++};
++
++#define LEO_ACCEL(_axis, _idx) {					\
++	.type = IIO_ACCEL,						\
++	.modified = 1,							\
++	.channel2 = IIO_MOD_##_axis,					\
++	.address = _idx,						\
++	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW),			\
++	.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE),		\
++	.ext_info = leo_ext_info,					\
++}
++
++static const struct iio_chan_spec leo_channels[] = {
++	LEO_ACCEL(X, 0),
++	LEO_ACCEL(Y, 1),
++	LEO_ACCEL(Z, 2),
++	{
++		.type = IIO_LIGHT,
++		.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) | BIT(IIO_CHAN_INFO_PROCESSED),
++	},
++	{
++		/* 1 when something is close (0 when far) */
++		.type = IIO_PROXIMITY,
++		.info_mask_separate = BIT(IIO_CHAN_INFO_RAW),
++	},
++};
++
++static const struct iio_info leo_info = {
++	.read_raw = leo_read_raw,
++};
++
++static void leo_cancel_idle(void *data)
++{
++	struct leo_sens *s = data;
++
++	cancel_delayed_work_sync(&s->idle);
++	/* leave everything off */
++	mutex_lock(&s->lock);
++	if (s->accel_on)
++		accel_power(s, false);
++	if (s->ps_on)
++		leo_gpo(s, PS_PWR_ON, false);
++	s->als_on = s->ps_on = false;
++	rail_update(s);
++	mutex_unlock(&s->lock);
++}
++
++static int leo_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct i2c_client *client = i2c_verify_client(dev->parent);
++	struct iio_dev *indio_dev;
++	struct leo_sens *s;
++	u8 ver[2], id, bver, v;
++	int ret;
++
++	if (!client)
++		return dev_err_probe(dev, -ENODEV, "not below the microp I2C device\n");
++
++	indio_dev = devm_iio_device_alloc(dev, sizeof(*s));
++	if (!indio_dev)
++		return -ENOMEM;
++	s = iio_priv(indio_dev);
++	s->client = client;
++	mutex_init(&s->lock);
++	INIT_DELAYED_WORK(&s->idle, leo_idle_work);
++
++	ret = iio_read_mount_matrix(dev, &s->orientation);
++	if (ret)
++		return ret;
++
++	/* the microp must answer */
++	ret = leo_read(s, MICROP_RCMD_VERSION, ver, 2);
++	if (ret)
++		return dev_err_probe(dev, ret, "microp does not answer\n");
++
++	/* identify the BMA150, then leave it asleep */
++	ret = leo_write(s, MICROP_WCMD_SPI_EN, (u8[]){ 1 }, 1);
++	if (!ret)
++		ret = bma_read_reg(s, BMA150_CHIP_ID_REG, &id);
++	if (!ret)
++		ret = bma_read_reg(s, BMA150_VERSION_REG, &bver);
++	if (ret) {
++		dev_warn(dev, "microp 0x%02x%02x: BMA150 does not answer (%d)\n", ver[0], ver[1], ret);
++	} else {
++		if (id != BMA150_CHIP_ID)
++			dev_warn(dev, "BMA150 chip id is 0x%02x, 0x%02x expected\n", id, BMA150_CHIP_ID);
++		/* range +-2 g and 50 Hz bandwidth; shadowing off, as downstream */
++		if (!bma_read_reg(s, BMA150_RANGE_BW_REG, &v))
++			bma_write_reg(s, BMA150_RANGE_BW_REG, (v & 0xe0) | BMA150_BW_50HZ);
++		if (!bma_read_reg(s, BMA150_CONF2_REG, &v))
++			bma_write_reg(s, BMA150_CONF2_REG, v | BIT(3));
++		dev_info(dev, "microp 0x%02x%02x, BMA150 id 0x%02x version 0x%02x\n",
++			 ver[0], ver[1], id, bver);
++	}
++	bma_set_sleep(s, true);
++	leo_write(s, MICROP_WCMD_SPI_EN, (u8[]){ 0 }, 1);
++
++	indio_dev->name = "htcleo-microp-sensors";
++	indio_dev->info = &leo_info;
++	indio_dev->channels = leo_channels;
++	indio_dev->num_channels = ARRAY_SIZE(leo_channels);
++	indio_dev->modes = INDIO_DIRECT_MODE;
++
++	ret = devm_add_action_or_reset(dev, leo_cancel_idle, s);
++	if (ret)
++		return ret;
++
++	return devm_iio_device_register(dev, indio_dev);
++}
++
++static const struct of_device_id leo_of_match[] = {
++	{ .compatible = "htc,leo-microp-sensors" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, leo_of_match);
++
++static struct platform_driver leo_driver = {
++	.driver = {
++		.name = "htcleo-microp-sensors",
++		.of_match_table = leo_of_match,
++	},
++	.probe = leo_probe,
++};
++module_platform_driver(leo_driver);
++
++MODULE_DESCRIPTION("HTC HD2 accelerometer, light and proximity sensors behind the microp");
++MODULE_LICENSE("GPL");

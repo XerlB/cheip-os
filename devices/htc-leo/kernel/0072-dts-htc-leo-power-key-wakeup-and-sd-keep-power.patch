@@ -1,0 +1,31 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: htc-leo: power key wakes the phone, SD card keeps its power in suspend
+
+Preparation for suspend-to-idle (echo freeze > /sys/power/state):
+- the power key is the only wake-up source we have (no RTC on this board, no
+  modem interrupts without an SMD driver). Without wakeup-source the phone
+  could only be brought back by a hard reset.
+- the root file system lives on the SD card (sdcc2). keep-power-in-suspend
+  stops the MMC core from switching its supply off and re-initialising the
+  card at resume: the card init already needs retries (-110) at boot.
+---
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -31,6 +31,8 @@
+ 				label = "Power";
+ 				linux,code = <KEY_POWER>;
+ 				gpios = <&gpio 94 GPIO_ACTIVE_LOW>;
++				/* the only wake-up source for suspend (no RTC, no modem interrupts yet) */
++				wakeup-source;
+ 			};
+ 				};
+ 
+@@ -270,6 +272,8 @@
+ 	status = "okay";
+ 	vmmc-supply = <&gp6_sdcard>;
+ 	non-removable;
++	/* the root file system is on this card: do not cut its power in suspend */
++	keep-power-in-suspend;
+ 
+ 	clocks = <&qsd8250_clk 1>, <&qsd8250_clk 2>;
+ 

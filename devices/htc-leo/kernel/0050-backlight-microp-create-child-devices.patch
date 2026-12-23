@@ -1,0 +1,28 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] backlight: htcleo-microp: create the child devices of the microp node
+
+The microp chip does more than the backlight (accelerometer, light and
+proximity sensors). Only one driver can own its I2C client, so the backlight
+driver, which already does, creates the platform devices of the child nodes
+of its device tree node. With no child node this does nothing.
+---
+--- a/drivers/video/backlight/htcleo_microp_bl.c
++++ b/drivers/video/backlight/htcleo_microp_bl.c
+@@ -20,6 +20,7 @@
+ #include <linux/i2c.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
++#include <linux/of_platform.h>
+ 
+ #define MICROP_WCMD_LCM_BL_MANU_CTL	0x22
+ #define MICROP_WCMD_AUTO_BL_CTL		0x23
+@@ -109,7 +110,8 @@
+ 	else
+ 		dev_info(dev, "backlight ready (%d of %d)\n", props.brightness, LEO_BL_USER_MAX);
+ 
+-	return 0;
++	/* the other functions of the microp (sensors) are child nodes in the device tree */
++	return devm_of_platform_populate(dev);
+ }
+ 
+ static const struct of_device_id leo_bl_of_match[] = {

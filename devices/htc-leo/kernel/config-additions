@@ -69,3 +69,8 @@ CONFIG_CHARGER_HTCLEO=y
 CONFIG_ARM_QSD8250_CPUIDLE=y
 CONFIG_DRM_HTCLEO_MDP3=m
 CONFIG_BRCMDBG=y
+
+# Image 7 (tested on the phone one change per boot):
+# microp sensors as a module (blacklisted, loaded by hand), PM debug for the suspend test ladder
+CONFIG_HTCLEO_MICROP_SENSORS=m
+CONFIG_PM_DEBUG=y
