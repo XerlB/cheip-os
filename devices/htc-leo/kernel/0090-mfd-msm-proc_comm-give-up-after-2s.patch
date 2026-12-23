@@ -1,0 +1,139 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] mfd: msm-proc_comm: give up after 2 s instead of spinning for ever
+
+proc_comm waits for the ARM9 modem with interrupts off and without a limit.
+The modem owns the clock regimes, the PMIC and the reset line; if it crashes
+or hangs (a bad SMD handshake from user space is a suspect on the HD2: the
+phone froze after a second smdat run, USB gadget still enumerated, no ssh, no
+ping, nothing in pstore) the next clock enable/disable of any driver spins here
+for ever and the whole phone is dead.
+
+Wait at most 2 s (a real command takes a few ms), print the four proc_comm
+words once, return -ETIMEDOUT, and fail the next calls at once for 10 s so a
+dead modem costs 2 s now and then, not 2 s per clock call. A hung modem then
+shows up as "msm proc_comm: modem did not answer" in dmesg and the phone stays
+reachable (as far as it does not need the clocks).
+
+Not tested on hardware (no new image): the code path only runs when the modem
+does not answer.
+---
+diff --git a/drivers/mfd/msm-proc_comm.c b/drivers/mfd/msm-proc_comm.c
+index ef1ce24..9ea7520 100644
+--- a/drivers/mfd/msm-proc_comm.c
++++ b/drivers/mfd/msm-proc_comm.c
+@@ -20,6 +20,7 @@
+ #include <linux/delay.h>
+ #include <linux/errno.h>
+ #include <linux/io.h>
++#include <linux/ktime.h>
+ #include <linux/spinlock.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+@@ -62,27 +63,46 @@ static inline void notify_other_proc_comm(void)
+     __raw_writel(1, proc_comm_data->csr_base + 0x400 + (6) * 4);
+ }
+ 
+-/* Poll for a state change, checking for possible
+- * modem crashes along the way (so we don't wait
+- * forever while the ARM9 is blowing up.
+- *
+- * Return an error in the event of a modem crash and
+- * restart so the msm_proc_comm() routine can restart
+- * the operation from the beginning.
++/*
++ * Poll for a state change. This runs with interrupts off, so it must not
++ * wait for ever: if the ARM9 modem crashes or hangs (it owns the clock
++ * regimes, the PMIC and the reset line) every clock call of the kernel would
++ * spin here and the whole phone looked dead (USB gadget still enumerated,
++ * no ssh, no ping, nothing in the log). Give up after PCOM_TIMEOUT_US (the
++ * slowest real command takes a few ms) and return -ETIMEDOUT; later calls
++ * fail at once for PCOM_FAILFAST_NS so a dead modem costs 2 s now and then,
++ * not 2 s per clock call.
+  */
++#define PCOM_TIMEOUT_US   2000000
++#define PCOM_FAILFAST_NS  (10ULL * NSEC_PER_SEC)
++
++static u64 proc_comm_failfast_until;	/* ktime_get_ns(): jiffies stand still with irqs off */
++
+ static int proc_comm_wait_for(void __iomem *addr, unsigned value)
+ {
+-    while (1) {
++    unsigned int n = PCOM_TIMEOUT_US / 5;
++
++    while (n--) {
+         /* Barrier here prevents excessive spinning */
+         mb();
+         if (readl_relaxed(addr) == value)
+             return 0;
+-        //j0sh1x: we dont have any smsm driver yet
+-        // if (smsm_check_for_modem_crash())
+-        //     return -EAGAIN;
+-
+         udelay(5);
+     }
++    return -ETIMEDOUT;
++}
++
++static void proc_comm_gave_up(const char *what)
++{
++    void __iomem *p = proc_comm_data->shared_ram_base;
++
++    proc_comm_failfast_until = ktime_get_ns() + PCOM_FAILFAST_NS;
++    pr_err("msm proc_comm: modem did not answer (%s) after %d ms: app cmd=%08x status=%08x, "
++           "modem cmd=%08x status=%08x. Giving up; new calls fail for %d s\n",
++           what, PCOM_TIMEOUT_US / 1000,
++           readl_relaxed(p + APP_COMMAND), readl_relaxed(p + APP_STATUS),
++           readl_relaxed(p + MDM_COMMAND), readl_relaxed(p + MDM_STATUS),
++           (int)(PCOM_FAILFAST_NS / NSEC_PER_SEC));
+ }
+ 
+ void msm_proc_comm_reset_modem_now(void)
+@@ -91,9 +111,11 @@ void msm_proc_comm_reset_modem_now(void)
+ 
+     spin_lock_irqsave(&proc_comm_lock, flags);
+ 
+-again:
+-    if (proc_comm_wait_for(proc_comm_data->shared_ram_base + MDM_STATUS, PCOM_READY))
+-        goto again;
++    if (proc_comm_wait_for(proc_comm_data->shared_ram_base + MDM_STATUS, PCOM_READY)) {
++        proc_comm_gave_up("reset: modem not ready");
++        spin_unlock_irqrestore(&proc_comm_lock, flags);
++        return;
++    }
+ 
+     writel_relaxed(PCOM_RESET_MODEM, proc_comm_data->shared_ram_base + APP_COMMAND);
+     writel_relaxed(0, proc_comm_data->shared_ram_base + APP_DATA1);
+@@ -121,9 +143,16 @@ int msm_proc_comm(unsigned cmd, unsigned *data1, unsigned *data2)
+         goto end;
+     }
+ 
+-again:
+-    if (proc_comm_wait_for(proc_comm_data->shared_ram_base + MDM_STATUS, PCOM_READY))
+-        goto again;
++    if (proc_comm_failfast_until && ktime_get_ns() < proc_comm_failfast_until) {
++        ret = -ETIMEDOUT;
++        goto end;
++    }
++
++    if (proc_comm_wait_for(proc_comm_data->shared_ram_base + MDM_STATUS, PCOM_READY)) {
++        proc_comm_gave_up("modem not ready");
++        ret = -ETIMEDOUT;
++        goto end;
++    }
+ 
+     writel_relaxed(cmd, proc_comm_data->shared_ram_base + APP_COMMAND);
+     writel_relaxed(data1 ? *data1 : 0, proc_comm_data->shared_ram_base + APP_DATA1);
+@@ -133,8 +162,11 @@ again:
+     wmb();
+     notify_other_proc_comm();
+ 
+-    if (proc_comm_wait_for(proc_comm_data->shared_ram_base + APP_COMMAND, PCOM_CMD_DONE))
+-        goto again;
++    if (proc_comm_wait_for(proc_comm_data->shared_ram_base + APP_COMMAND, PCOM_CMD_DONE)) {
++        proc_comm_gave_up("command not done");
++        ret = -ETIMEDOUT;
++        goto end;
++    }
+ 
+     if (readl_relaxed(proc_comm_data->shared_ram_base + APP_STATUS) == PCOM_CMD_SUCCESS) {
+         if (data1)
