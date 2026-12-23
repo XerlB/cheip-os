@@ -1,0 +1,40 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] Bluetooth: hci_bcm: no early baud rate command for the BCM4329
+
+NOT TRIED. Only matters once "max-speed" is set in the HD2 device tree.
+
+With a non-zero oper speed, hci_uart_setup() sends the Broadcom baud rate
+command (0xfc18) BEFORE hci_bcm's setup() sends HCI Reset. On the HD2's
+BCM4329B1, the first command to a freshly powered chip, a 0xfc18 sent by the
+kernel through the line discipline path (btattach, tty speed 115200 taken as
+oper speed), got no answer three times out of three; the same bytes sent by a
+user-space UART test program (and the same command after an HCI Reset, at
+115200, 921600 and 3000000 baud) were answered. Not understood; one earlier
+run of the same btattach command on a chip that had been in use worked.
+
+hci_bcm already has a flag for chips that must not get the command early
+(BCM4354). Use it for the 4329: bcm_setup() then sets the speed after the
+reset and the firmware download.
+---
+--- a/drivers/bluetooth/hci_bcm.c	2026-12-23 19:44:03.600255528 +0100
++++ b/drivers/bluetooth/hci_bcm.c	2026-12-23 19:44:03.646535965 +0100
+@@ -1564,6 +1564,10 @@
+ }
+ 
+ #ifdef CONFIG_OF
++static struct bcm_device_data bcm4329_device_data = {
++	.no_early_set_baudrate = true,
++};
++
+ static struct bcm_device_data bcm4354_device_data = {
+ 	.no_early_set_baudrate = true,
+ };
+@@ -1582,7 +1586,7 @@
+ 
+ static const struct of_device_id bcm_bluetooth_of_match[] = {
+ 	{ .compatible = "brcm,bcm20702a1" },
+-	{ .compatible = "brcm,bcm4329-bt" },
++	{ .compatible = "brcm,bcm4329-bt", .data = &bcm4329_device_data },
+ 	{ .compatible = "brcm,bcm4330-bt" },
+ 	{ .compatible = "brcm,bcm4334-bt" },
+ 	{ .compatible = "brcm,bcm4345c5" },

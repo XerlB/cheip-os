@@ -1,10 +1,11 @@
 # Pending kernel patches (written and built, not tried on the phone yet)
 
-None for now. Rename a patch written here to the next free number, move it to
-`../` and add it to the APKBUILD sources only after it has been tried on the
-phone, one change per boot.
+- `0075-bluetooth-hci_bcm-bcm4329-no-early-baudrate.patch`: stops the line
+  discipline from sending the baud command before the HCI reset for the
+  BCM4329. Applies on the pristine tree; not tried. Only needed if the first
+  `-bt` boot shows `command 0xfc18 tx timeout` (see
+  `../../BLUETOOTH-GPS-CAMERA.md`).
 
-(0008 and 0009, the microp backlight, moved to `../`: the driver builds
-without warnings, and its three commands were checked by hand on the phone.
-They are in the image to be tried; if the backlight misbehaves, take them out
-of the APKBUILD and put them back here.)
+Rename a patch written here to the next free number, move it to `../` and add
+it to the APKBUILD sources only after it has been tried on the phone, one
+change per boot.

@@ -1,0 +1,96 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] clk: qsd8250: set the UART1DM rate with SEC_SEL_SPEED
+
+The Bluetooth UART (UART1DM, clock regime 78) cannot reach 115200 baud
+with the default clock: after the regime is enabled it runs at 19.2 MHz,
+and msm_serial's divider table (clock / 16 / n) has no entry near 115200
+from that clock (100000 and 150000 are the closest).
+
+The modem refuses PCOM_CLKCTL_RPC_SET_RATE (-EIO), but accepts
+PCOM_CLK_REGIME_SEC_SEL_SPEED with a speed number, as the UEFI ClockDxe of
+the HD2 does. Measured on the phone through the UART transmit time (256
+bytes at several dividers): speed 1 = 3.84 MHz, 2 = 7.35 MHz (nominal
+7.3728), 3 = 7.68, 4 = 14.74, 5 = 15.36, 6 = 15.97, 7 = 24.0, 8 = 32.0,
+9 = 39.9, 10 = 48.0, 11 = 51.2, 12 = 56.0, 13 = 58.95, 14 = 61.4,
+15 = 64.0 MHz.
+
+So for regime 78, round the request up to the nearest speed and select it
+through SEL_SPEED. With this table msm_serial finds 115200 (7.3728 MHz / 64),
+921600 (14.7456 MHz / 16) and 3000000 (48 MHz / 16) with the divider table
+unchanged. Other clocks keep the old behaviour.
+
+Tested: the same table and calls, from a module, drove the BCM4329 at
+115200, 921600 and 3000000 baud (HCI Reset answered at each). This patch
+itself is not yet booted.
+---
+--- a/drivers/clk/qcom/clks-qsd8250.c	2026-12-23 19:27:29.095243439 +0100
++++ b/drivers/clk/qcom/clks-qsd8250.c	2026-12-23 19:27:29.097243533 +0100
+@@ -20,7 +20,34 @@
+     unsigned long rate; /* Cached rate for this clock */
+ };
+ 
+-static const unsigned long uart1_clk_rates[] = { 1843200, 0 };
++/*
++ * UART1DM (clock regime 78) is the Bluetooth UART. The modem refuses
++ * PCOM_CLKCTL_RPC_SET_RATE for it (-EIO), but it accepts
++ * PCOM_CLK_REGIME_SEC_SEL_SPEED with a "speed" number: the UEFI ClockDxe of the
++ * HD2 does exactly that. The clock then runs at one of 15 fixed rates, measured
++ * on the phone through the UART transmit time (the clock is 19.2 MHz after
++ * enable, which cannot give 115200 baud). Speed 2 is nominally 7.3728 MHz
++ * (measured 7.349 MHz, -0.3 %), speed 4 is 14.7456 MHz (921600 baud) and speed
++ * 10 is 48 MHz (3 Mbaud).
++ */
++#define QSD8250_UART1DM_CLK_REGIME	78
++
++static const unsigned long uart1dm_speed_rates[] = {
++	3840000, 7372800, 7680000, 14745600, 15360000, 16000000, 24000000,
++	32000000, 40000000, 48000000, 51200000, 56000000, 58982400, 61440000,
++	64000000,
++};
++
++/* first speed that is not slower than the request (index + 1 = speed number) */
++static unsigned int uart1dm_pick_speed(unsigned long rate)
++{
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_SIZE(uart1dm_speed_rates) - 1; i++)
++		if (rate <= uart1dm_speed_rates[i])
++			break;
++	return i + 1;
++}
+ 
+ #define to_qsd8250_clk(_hw) container_of(_hw, struct qsd8250_clk, hw)
+ 
+@@ -56,6 +83,13 @@
+ 
+ static int qsd8250_clk_determine_rate(struct clk_hw *hw,struct clk_rate_request *req)
+ {
++	struct qsd8250_clk *c = to_qsd8250_clk(hw);
++
++	if (c->id == QSD8250_UART1DM_CLK_REGIME) {
++		req->rate = uart1dm_speed_rates[uart1dm_pick_speed(req->rate) - 1];
++		return 0;
++	}
++
+     /*
+ 	 * PCOM handles rate rounding and we don't have a way to
+ 	 * know what the rate will be, so just return whatever
+@@ -69,6 +103,18 @@
+ {
+     struct qsd8250_clk *c = to_qsd8250_clk(hw);
+     int id = c->id;
++
++    if (id == QSD8250_UART1DM_CLK_REGIME) {
++        unsigned int speed = uart1dm_pick_speed(rate);
++        unsigned int data1 = id;
++        int ret = msm_proc_comm(PCOM_CLK_REGIME_SEC_SEL_SPEED, &data1, &speed);
++
++        if (ret)
++            return ret;
++        c->rate = uart1dm_speed_rates[uart1dm_pick_speed(rate) - 1];
++        return 0;
++    }
++
+     c->rate = rate;
+     return pcom_clock_set_rate(id, (uint)rate);
+ }

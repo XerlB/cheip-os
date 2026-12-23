@@ -1,0 +1,56 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: htc-leo: Bluetooth UART pins with pull-up like the HTC kernel
+
+All four UART1DM pins (GPIO 43..46) get a pull-up and 8 mA, as in the HTC
+board file; the first version had the two outputs without bias.
+
+Hardware findings behind the Bluetooth test DTB (measured on the phone with
+a user-space UART driver over /dev/mem and a module doing the pin mux and
+the clock, the same registers msm_serial uses):
+ - the BCM4329 answers HCI Reset (04 0e 04 01 03 0c 00) at 115200 baud with
+   hardware flow control; WITHOUT flow control it stays silent, because the
+   UART leaves RTS (GPIO 43) high and the chip honours it. msm_serial turns
+   RTS/CTS on only when the tty asks for CRTSCTS, which hci_bcm does.
+ - the chip also answers at 921600 and 3000000 baud after the vendor baud
+   command (0xfc18) and a matching host clock (see patch 0074).
+ - GPIO 128 and 146 high start the chip; hci_bcm's order (both at once, then
+   100 ms) works, 3 cycles out of 3.
+---
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo-bt.dts	2026-12-23 19:29:26.737804697 +0100
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo-bt.dts	2026-12-23 19:29:26.752439175 +0100
+@@ -26,19 +26,13 @@
+ 
+ &gpio {
+ 	/*
+-	 * Pins of the Bluetooth UART. Function 2 hands them to UART1DM; the
+-	 * pull and drive values are the ones the HTC kernel used.
++	 * Pins of the Bluetooth UART. Function 2 hands them to UART1DM. The HTC
++	 * kernel (board-htcleo.c, bt_gpio_table) used a pull-up and 8 mA on all
++	 * four; same here.
+ 	 */
+ 	bt_uart_default: bt-uart-default {
+-		rts-tx-pins {
+-			pins = "gpio43", "gpio46";
+-			function = "func2";
+-			bias-disable;
+-			drive-strength = <8>;
+-		};
+-
+-		cts-rx-pins {
+-			pins = "gpio44", "gpio45";
++		pins {
++			pins = "gpio43", "gpio44", "gpio45", "gpio46";
+ 			function = "func2";
+ 			bias-pull-up;
+ 			drive-strength = <8>;
+@@ -58,7 +52,9 @@
+ 	/*
+ 	 * The UART1DM block has one clock: the modem's number 78 (UART1DM in
+ 	 * the UEFI clock table; 80 is UART2DM). The driver wants a "core" and
+-	 * an "iface" clock, so both are the same one.
++	 * an "iface" clock, so both are the same one. Its rate is set by the
++	 * clock driver through SEC_SEL_SPEED (patch 0074); without that the
++	 * clock stays at 19.2 MHz and 115200 baud cannot be made.
+ 	 */
+ 	clocks = <&qsd8250_clk 6>, <&qsd8250_clk 6>;
+ 

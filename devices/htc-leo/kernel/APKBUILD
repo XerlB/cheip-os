@@ -56,10 +56,12 @@ source="
 	0051-iio-accel-add-htc-hd2-microp-sensors-driver.patch
 	0052-dts-htc-leo-microp-sensors-node.patch
 	0060-dts-htc-leo-bluetooth-test-variants.patch
+	0061-dts-htc-leo-bluetooth-pins-pull-up.patch
 	0070-cpuidle-add-qsd8250-idle-driver.patch
 	0071-dts-htc-leo-cpuidle-node.patch
 	0072-dts-htc-leo-power-key-wakeup-and-sd-keep-power.patch
 	0073-clk-qsd8250-quiet-clock-enable-disable-log.patch
+	0074-clk-qsd8250-set-the-uart1dm-rate-with-sel-speed.patch
 	0080-drm-tiny-add-htcleo-mdp3-display-driver.patch
 	0081-dts-htc-leo-mdp-node.patch
 	"
@@ -112,10 +114,12 @@ dc2ef489e09ee715bb7a9143ab69d3c9c4268742efab2da69bfa10a7ee95e7abc3174530b561aca3
 2ca997b04a8e5121d1faf946075424e1b69e28485225ab1a79249b79e349b9b88443754562f770f96393408d5ba18d96553499c8f864bbe2c5b488ad72434eab  0051-iio-accel-add-htc-hd2-microp-sensors-driver.patch
 df821ea0b965a78c86fdbcf2494f05b5dd020bfa30d067045fe56ccdc65f995b26233a8db876c63856f37da5bc7c597edd74c43b8830ea5288935ed9c203c162  0052-dts-htc-leo-microp-sensors-node.patch
 0081e2b24b0ccd842e54f25a4f0545ba9be59a1152418d067182d0148c6b3dcbe1bd0ddb933371ddc9aa51cc2cbaf1bae6571d5781ff5bc7d05ee03b9f1ed314  0060-dts-htc-leo-bluetooth-test-variants.patch
+dcbd57c73094be26bacf65b704688767f392b841cae864b30ad14aae37b197f4d0c72d4453da201f7ec150dc29a79b5cbedd76b7ecbefae8c1e8fbfec1a2f8b6  0061-dts-htc-leo-bluetooth-pins-pull-up.patch
 1eed8ab56a2383682da175cae124010d00a3095f000b197a211ef1a396adca4cc6d5a1060175cb611d274377e6236fb872eddf843f4b59de2d7f4c93232d263d  0070-cpuidle-add-qsd8250-idle-driver.patch
 f3cd06b452e8337fe6bc9946fed04008d5441a445715f62eac71b0893be79f25038c0b00fbc0261e6c15b072346e8980950213c1e3bfff3d6ab40f4b863b2c8c  0071-dts-htc-leo-cpuidle-node.patch
 309f0ef1e10a52caaf35bca501f30f365caeeb3273aacea5d5d167019f0bbaf7abb3480c7cc5b38765fe9379b595fa0619154d090c743e2dcbcea5a383e4ec18  0072-dts-htc-leo-power-key-wakeup-and-sd-keep-power.patch
 1bb4c2ccfb2105baa0caacd70272c021e86ff79c28924c34384a55e92eae6766dedd94c240aec527464cb941bf2e49a82b598c139b9517bd692e22f426a700d4  0073-clk-qsd8250-quiet-clock-enable-disable-log.patch
+d37c0f7b539a2e2c5960402f591e7340650aab9f7d878869ea6e53368098afa2077f775dd3c3bfeacf9be572a683cc0a3fc42a7c6b6bec1e9acb5c55e89fe6a5  0074-clk-qsd8250-set-the-uart1dm-rate-with-sel-speed.patch
 7442932a22e90233b3d5ed00b80963e7ede95e48340331bdb3ede70c4dcc9d9781f2043fbe96532a35fe286f75a16e65980d14d1493171e8107f2b4ed741cb26  0080-drm-tiny-add-htcleo-mdp3-display-driver.patch
 3fcbc87ed6e0a97d16a77775f8837a39d1d92d892d31b1d0295988e13fc9439b1d653a69aea028589c4fb5b9dbafcc43491f0f857973d7754ae3dfd79914a5e4  0081-dts-htc-leo-mdp-node.patch
 "
