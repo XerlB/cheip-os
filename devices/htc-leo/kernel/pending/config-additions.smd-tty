@@ -1,0 +1,3 @@
+# To append to config-additions (and to config-htc-leo.armv7, whose sha512
+# then changes) together with patches 0091 and 0092. Module: loaded by hand.
+CONFIG_HTCLEO_SMD_TTY=m

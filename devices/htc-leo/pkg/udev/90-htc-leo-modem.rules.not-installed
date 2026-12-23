@@ -1,0 +1,44 @@
+# HTC HD2: make ModemManager use /dev/ttyHTCLEO0 (htcleo-smd-tty) as the AT port.
+#
+# *** NOT INSTALLED, ON PURPOSE. The package does not ship this file. ***
+#
+# With this rule in /etc/udev/rules.d/ (or /usr/lib/udev/rules.d/) ModemManager
+# takes the port and, by itself and in a burst, sends the modem dozens of AT
+# commands that nobody has reviewed for this modem: the init sequence (ATZ?,
+# ATE0, ATV1, AT+CMEE=1, ATX4, AT&C1, AT+CTZU=1), the identity queries, SIM
+# reads, AT+CFUN=1 (radio on) when the radio is off, registration and SMS
+# settings, and later whatever NetworkManager asks. The driver filters
+# nothing. The list and the test plan are in TELEPHONY.md ("ModemManager").
+# Do it only at the step of the plan that says so, with the modem already
+# tested by hand, and install the file by hand:
+#
+#   install -m 644 90-htc-leo-modem.rules.not-installed /etc/udev/rules.d/90-htc-leo-modem.rules
+#   udevadm control --reload
+#   (stop ModemManager first; start it after, with debug logging)
+#   udevadm trigger --action=add /dev/ttyHTCLEO0
+#
+# To take it away: rm the file, udevadm control --reload, stop ModemManager.
+# Stopping ModemManager or closing the tty never closes the SMD channel.
+#
+# Believed from the udev rules and the strings of ModemManager 1.24.2 (the
+# phone has 1.25.95); not tried with this driver.
+
+ACTION!="add|change|move|bind", GOTO="htcleo_mm_end"
+SUBSYSTEM!="tty", GOTO="htcleo_mm_end"
+KERNEL!="ttyHTCLEO[0-9]*", GOTO="htcleo_mm_end"
+
+# one modem, all its ports belong to it (there is only this one port for now)
+ENV{ID_MM_PHYSDEV_UID}="htc-leo-modem"
+
+# the AT interpreter of the radio processor: the main control port
+ENV{ID_MM_PORT_TYPE_AT_PRIMARY}="1"
+
+# not a real serial line: no speed to probe, no flow control
+ENV{ID_MM_TTY_BAUDRATE}="115200"
+ENV{ID_MM_TTY_FLOW_CONTROL}="none"
+
+# candidate: 80-mm-candidate.rules sets it for every tty, repeated here so the
+# file works on its own
+ENV{ID_MM_CANDIDATE}="1"
+
+LABEL="htcleo_mm_end"

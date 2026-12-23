@@ -1,7 +1,9 @@
 # HTC HD2: calls, SMS and mobile data (design note, tools, measurements)
 
-Status (23 Dec 2026, branch `agent/modem2`): **the modem answers AT commands
-from user space; nothing is in the image or the kernel yet.** What was
+Status (29 Dec 2026, branch `agent/modem3`): **the modem answers AT commands
+from user space; the kernel tty driver `htcleo-smd-tty` is written and
+compiles, but is not in the image and has never run on the phone (sections 8 to
+11).** Nothing about telephony is in the image or the kernel yet. What was
 *measured on the phone* is marked "measured". What comes from other people's
 kernels or from reading code is marked "believed".
 
@@ -20,6 +22,13 @@ Short version of this round:
 - The kernel waits for the modem for ever in `proc_comm` with interrupts off:
   one dead modem freezes the whole phone. Patch 0090 (not in the image) bounds
   that wait to 2 s.
+- 29 Dec: the tty driver for ModemManager is written (`kernel/pending/0091`,
+  `0092`), built as a module with gcc 15 and `W=1` without a warning, and its
+  open/attach/never-close logic is tested on a PC against the fake modem
+  (`tools/smdtty-test.sh`). **ModemManager must not be given the port yet:** it
+  sends dozens of AT commands by itself, radio ones included (section 9). The
+  first live tests go through a read-only filter (`tools/smdtty-filter`), plan in
+  section 10.
 
 ## 1. How the phone talks to its radio
 
@@ -187,6 +196,11 @@ session, `smdd` through a pty with the policy and a restart).
   While nothing reads, the modem's output piles up in the 8 KiB FIFO, so on a
   real system `smdd` is meant to run for the whole uptime.
 - `smemdump`: unchanged, read only.
+- `smdtty-filter` (29 Dec): the same read-only policy as `smdd`, in front of
+  `/dev/ttyHTCLEO0` (a pty that filters line by line); the way to talk to the
+  modem through the kernel driver until ModemManager is trusted (sections 8, 10).
+  `smdtty-harness.c` + `smdtty-test.sh`: the protocol code of the kernel module
+  compiled for the PC against `fakemodem` (section 8).
 - `fakemodem` + `test.sh` + `ptyclient.py`: the test bench. `fakemodem` plays
   the modem as measured (OPENING -> OPENED on request, CLOSING and stuck after
   a close; `--returns` for the optimistic variant) and is a referee: it keeps
@@ -234,7 +248,7 @@ framing, not in `smdd`'s policy). Emergency numbers are never tested and
 |---|---|---|---|
 | A. AT from user space | `smdd` + a script or `picocom`: SIM state, signal, registration, SMS, incoming call text | **done in code**, tested only against the fake modem and for `ATI` on the phone; one reboot + the procedure of section 5 to validate | user: reboot once; later a SIM |
 | B. Bound the proc_comm wait | patch 0090 (below) | written, applies on pristine, compiles; not run on hardware | a new image |
-| C. A tty ModemManager can see | small kernel driver `htcleo-smd-tty` (below) | 2 to 4 days incl. tests (module loop, no new image needed to try) | A validated first |
+| C. A tty ModemManager can see | kernel module `htcleo-smd-tty` (section 8) | **written and compiled, PC-tested; one reboot and the plan of section 10 to validate** (a `.ko` can be tried with `no_dt=1`, no new image) | A validated first |
 | D. ModemManager calls/SMS/SIM/signal | udev rules (physdev UID, `ID_MM_PORT_TYPE_AT_PRIMARY`), generic plugin, HTC dialect (`@HTCCSQ` unsolicited lines, numeric results: `ATV1` at probe) | about a week | C, a SIM, a second phone |
 | E. Voice audio | route + volume + mute by ONC RPC (`RPCCALL`), audio DSP, speaker/earpiece; Linux RPC router shared with the sound topic | weeks | sound topic; no sound tests until the user agrees |
 | F. Mobile data | `CONTROL` + `DATA5` (QMI-like "CE AMSS" in the HD2 kernels) + a net device | weeks | SIM with data, APN |
@@ -251,7 +265,8 @@ ENV{ID_MM_PHYSDEV_UID}="htc-leo", ENV{ID_MM_PORT_TYPE_AT_PRIMARY}="1"` is the
 whole configuration (believed from the MM source layout; untested). Plain AT
 tools (`picocom`, `chat`, scripts) do work on the pty today.
 
-**C: the tty driver (design, nothing written to the tree yet).** A module
+**C: the tty driver (the design as it was before writing it; what was written
+is in section 8).** A module
 that does what `smdd` does, inside the kernel, and registers a `tty` device
 under a platform device parent so udev tags it:
 `ioremap` SMEM (`0x00100000`, already reserved) and the CSR page
@@ -305,8 +320,301 @@ note touches sound and no sound test should be run without the user. See
 - Everything with a SIM.
 - Interrupt delivery from the modem (VIC irq 0 / 5) is untested; polling is
   enough for AT.
+- More in section 11 (tty driver, ModemManager).
 
 **What the user must provide:** one hard reset of the phone before the next
 test; later a mini-SIM (PIN known or disabled), a second phone to call and
 text it, for SMS sending a number he accepts to text (may cost money), the
 operator's APN for data. Emergency numbers are not part of any test.
+
+## 8. The kernel tty driver `htcleo-smd-tty` (written 29 Dec, not run on the phone)
+
+Files (all under `devices/htc-leo/kernel/pending/`, **not** in the APKBUILD, not
+in the image, no pkgrel bump; the lead decides):
+
+| File | What |
+|---|---|
+| `0091-tty-add-the-htcleo-smd-tty-modem-at-channel-driver.patch` | `drivers/tty/htcleo-smd-tty.c` (the tty and the polling), `drivers/tty/htcleo-smd-core.h` (the SMD protocol, no kernel API), Kconfig `HTCLEO_SMD_TTY` (tristate), Makefile |
+| `0092-dts-htc-leo-smd-tty-node.patch` | node `smd-tty@ac100400` in `qcom-qsd8250-htc-leo.dts` |
+| `config-additions.smd-tty` | `CONFIG_HTCLEO_SMD_TTY=m`, to append to `config-additions` and `config-htc-leo.armv7` when the patches go in |
+
+Both patches were generated against the tree of image 9 (the pristine tree
+`work/clean7`, which already has the older patches, plus 0010 0011 0012 0061
+0062 0074) and `git apply --check` passes on it, in this order, after 0090 or
+without it (0090 touches `drivers/mfd` only). They are meant to be the last
+two patches of the list.
+
+**What it does.**
+
+- Probe (module load or device bind): maps SMEM (1 MiB at `0x00100000`, from
+  the `memory-region` of the node, like the charger driver) and the SMD
+  doorbell word `0xac100400`, **reads** the channel table, logs the two halves
+  of `DS`, registers `/dev/ttyHTCLEO0` (parent = the platform device, so udev
+  gets a real `tty` event). It writes nothing to the channel.
+- First `open()` of the tty (or `autoconnect=1` at load): the same rules as
+  `smdchan.h`:
+
+  | apps half | modem half | what the driver does |
+  |---|---|---|
+  | CLOSED | OPENING (stable 20 ms) | open: apps OPENING, wait for modem OPENED (5 s), apps OPENED |
+  | OPENED | OPENED | attach, write nothing |
+  | OPENING, written by this very module | any, answers OPENED late | finish the handshake (apps OPENED) |
+  | anything else | anything else | **refuse: log and `-EIO`, nothing written** |
+
+  The pointers of the FIFOs must be inside the FIFO or the channel is refused.
+- **Never closes.** `close()` of the tty, hangup, `rmmod`, reboot and poweroff
+  (`.shutdown` is empty on purpose) do not write the channel. After `rmmod` the
+  channel stays OPENED and the next `insmod` attaches.
+- One difference from the user-space tools: when the modem does not answer our
+  OPENING in time, `smdchan.h` wrote CLOSED back; the module leaves OPENING
+  alone (CLOSED is a close) and finishes the handshake at the next open if
+  the modem answered late. (Not measured on the real modem, which has always
+  answered in under a millisecond.)
+- Polling: one ordered, freezable workqueue with a delayed work. Every
+  `poll_ms` (10 ms, 1 jiffy at HZ=100) while the tty is open or data moved in
+  the last 300 ms; inside a burst up to ten passes 1 to 2 ms apart; every
+  `closed_poll_ms` (200 ms) when nobody has the tty open. Each pass first
+  checks the channel (`smdc_check`: modem OPENED, apps OPENED, pointers sane);
+  if not: **lost**, one error in the log, the tty is hung up, the transmit queue
+  is dropped, nothing more is written, every later open returns `-EIO` until
+  the module is loaded again (then it attaches if both halves are OPENED).
+- The tty has a 2 KiB transmit queue (the work moves it into the 8 KiB FIFO
+  of the modem, so only one context ever touches the shared memory), a raw
+  line (no echo, 115200 8N1 is cosmetic), `tiocmget` says carrier/DSR/CTS when
+  connected, `closing_wait` 1 s.
+- Received bytes: while the tty is open they go to the tty and only what the
+  tty accepted is consumed from the modem FIFO. While it is closed: before it
+  was ever opened and closed they stay in the modem's 8 KiB FIFO (so the first
+  user sees the banner `AT-Command Interpreter ready`); after the first close
+  they are read and thrown away (`drain_closed=Y`, counted in `dropped`) so
+  that unsolicited reports cannot fill the FIFO and block the modem
+  (not known what the modem does when it is full).
+- **Nothing is filtered.** Whatever user space writes goes to the modem. That
+  includes `AT+CFUN=1`, `AT+COPS=...`, `ATD...`, and the `AT@`/`AT$`/`AT+HTC`
+  vendor commands. See section 9.
+- Does not take `/run/smd-ds.lock` (the user-space tools' lock): **never run
+  `smdd` or `smdat` (they map `/dev/mem`) while the module is loaded**; the module and `smdd` would both write the
+  apps half. `smdtty-filter` is fine (it goes through the tty).
+
+**Module parameters** (`/sys/module/htcleo_smd_tty/parameters/`):
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `poll_ms` | 10 | poll period while open or busy, 5..1000, changeable at run time |
+| `closed_poll_ms` | 200 | poll period while nobody has the tty, 5..1000, run time |
+| `drain_closed` | Y | after the tty has been opened and closed once, discard the modem's output while closed |
+| `trace` | N | log the number of bytes moved by each pass (never their content: the modem output holds phone numbers and identities) |
+| `connect_wait_ms` | 1000 | at the first open, how long to wait for the modem half to show OPENING |
+| `open_wait_ms` | 5000 | how long the modem has to answer OPENED |
+| `autoconnect` | N | open or attach at load instead of at the first tty open |
+| `no_dt` | N | no device tree node: create the platform device at load (SMEM `0x00100000`, doorbell `0xac100400`). Lets a `.ko` be tried on the image-9 kernel without a new dtb. Ignored if the tree has the node |
+
+**What to read.** `cat /sys/bus/platform/drivers/htcleo-smd-tty/*/status`
+(reads shared memory, writes nothing, safe at any time):
+`apps=OPENED modem=OPENED connected=1 lost=0 open=1 rx=.. tx=.. dropped=.. modem_fifo_pending=.. tx_queue=..`.
+In `dmesg` (prefix `htcleo-smd-tty ...`):
+
+| Message | Meaning |
+|---|---|
+| `channel DS found (cid 0, fifo 8192 bytes each way): apps=A modem=M; nothing is written until the tty is opened` | probe, read only. Expected on a fresh boot: `apps=CLOSED modem=OPENING` |
+| `connecting: apps=A modem=M` then `channel DS opened` or `attached (it was already open)` | first open. Expected on a fresh boot: opened |
+| `cannot use the channel: <why> (apps=A modem=M)` | refused, nothing written. **Stop and read the reason** |
+| `<why>: apps=A modem=M. Nothing more is written to the channel; the tty is hung up ...` | channel lost (modem left OPENED, someone wrote our half, wild pointers) |
+| `unloaded; the channel is left as it was (apps=A modem=M), nothing written` | `rmmod` |
+| `msm proc_comm: modem did not answer ...` | patch 0090 (not in the image): the modem hung |
+
+**What was tested.** (a) Compiles: gcc 15, `W=1`, the phone's config
+(`work/chk6/phone.config`) + `CONFIG_HTCLEO_SMD_TTY=m`, armv7, no warning;
+the whole tree's `make modules` and `modpost` pass with it; the stripped
+module (27 KiB) is at `HTC_HD2/work/modem3/htcleo-smd-tty.ko` (the build
+scripts and the tree are next to it: `build.sh`, `src/`, `out/`; recipe as in
+`work/chk6/mod2.sh`). `vermagic` is `7.1.6 preempt mod_unload modversions
+ARMv7 p2v8`, the same string as `work/chk6/htcleo-mdp3.ko`; `insmod` refuses it
+if the phone's `uname -r` differs (check before trusting variant (b)). The
+device tree builds, with `W=1` too and no warning on the new node. (b)
+`tools/smdtty-test.sh` (needs gcc, awk, python3, about 25 s): compiles
+`htcleo-smd-core.h` **extracted from the patch** (so it is the shipped code)
+with `tools/smdtty-harness.c` against `fakemodem` and checks: open once then
+attach, three connects change the modem state once; 3000 commands through the
+8 KiB rings (wrap around), 100 % answered; stale channel, rogue close
+(apps CLOSED / modem CLOSING) and wild pointer are refused with no write; a
+mute modem leaves apps OPENING, never CLOSED; a late modem is finished at the
+next connect; a modem crash is seen by `smdc_check` and nothing is written
+after it; `smdtty-filter` in front of a fake tty lets read-only queries
+through and answers ERROR to `AT+CFUN=1`, `ATD`, `AT+HTC*`. The fake modem
+referees every write.
+**Not tested:** the tty layer (open, close, hangup, flow of data through the
+line discipline), the workqueue timing, the doorbell on real hardware, the
+device tree node, suspend and resume, two openers at once, `rmmod` with the
+channel open, and everything on the real modem.
+
+## 9. ModemManager: what it will send (read before installing the udev rule)
+
+The rule is in `pkg/udev/90-htc-leo-modem.rules.not-installed` (`ID_MM_PHYSDEV_UID`,
+`ID_MM_PORT_TYPE_AT_PRIMARY`, baud and flow control hints). It is **not
+installed by the package**, on purpose: the moment `/dev/ttyHTCLEO0` carries
+those tags, ModemManager opens it and talks to the modem by itself.
+
+**How this list was made.** There is no phone and no MM trace. It comes from
+the strings of the ModemManager 1.24.2 binary on the PC (`/usr/sbin/ModemManager`;
+the phone has 1.25.95, believed the same for these) and from knowing its
+source layout. So: it is the set of commands MM *can* send; the order, the
+retries and the conditions are not traced. Expect more than listed.
+
+| Phase | Commands (believed) | Effect |
+|---|---|---|
+| Port probing (only when the port has no type tag; with `ID_MM_PORT_TYPE_AT_PRIMARY` MM is believed to skip it) | `AT` (several tries, `ID_MM_TTY_AT_PROBE_TRIES`), `ATI`/`ATI1`, `AT+GCAP`, `AT+CGMI`/`AT+GMI`, `AT+CGMM`/`AT+GMM` | read only |
+| Port init sequence (every AT port it uses) | `ATE0`, `ATV1`, `AT+CMEE=1`, `ATX4`, `AT&C1`, `AT+CTZU=1`, probably `ATZ` first | **change the modem's session settings.** `ATV1` switches the answers from numeric (`0`) to text (`OK`): which is what MM needs (its parser does not know numeric answers: with the modem as it is, the first `AT` may just time out, see section 11). `ATZ` resets the AT profile (unknown here). `AT+CTZU=1` asks the modem to update its clock from the network |
+| Identity | `AT+CGMR`/`+GMR`, `AT+CGSN`/`+GSN` (IMEI), `AT+CIMI` (IMSI), `AT+CNUM`?, `AT+CSCS?`/`=?`/`="..."`, `AT+CGSM`, `AT+WS46=?`, `AT+CGDCONT=?`/`?`, `AT+CLCK=?`, `AT+CMGF=?`, `AT+CPMS=?`, `AT+CNMI=?`, `AT+CSCB=?`, `AT+CUSD=?`, `AT+CLCC=?`, `AT+CEREG=?`, `AT+C5GREG=?`, `AT+IFC=?` | read only except `+CSCS="..."` (character set) |
+| SIM | `AT+CPIN?`, `AT+CRSM=176,12258,0,0,10` (ICCID), `28486` (service provider name), `28589` (administrative data), `28599` (emergency numbers), `28478`/`28479` (group ids), `AT+CPIN="..."` (only if a PIN is given with `mmcli --pin`) | SIM *reads*; a wrong PIN costs a try |
+| Power | `AT+CFUN?`, **`AT+CFUN=1`** | `+CFUN=1` turns the **radio on** if it is off |
+| Network | `AT+COPS?`, `AT+COPS=3,0`, `AT+COPS=3,2` (output format), `AT+CREG=2`/`1`/`0`, `AT+CGREG=...`, `AT+CEREG=...`, `AT+CSQ`, `AT+CESQ`, `AT+CGATT?`, `AT+CGEREP=...`, **`AT+COPS=0`** and `AT+COPS=1,2,"mccmnc"` (automatic or manual registration, when asked to register), **`AT+COPS=?`** (a network scan, only if asked) | the settings change what the modem reports; `COPS=0` and `=?` use the radio |
+| Data | `AT+CGDCONT=n,"IP","apn"` (writes a PDP context), `AT+CGACT=0`/`1`, `AT+CGATT=0`/`1`, `ATD*99#` | only with a connection request (NetworkManager) |
+| Voice and SMS | `AT+CLIP=1`, `AT+CCWA=1`, `AT+CLCC` (also polled while a call exists), `AT+CHLD=n`, `ATA`, `ATH`/`AT+CHUP`, `ATD...;`, `AT+CMGF=0`/`1`, `AT+CNMI=2,1,2,...`, `AT+CPMS="..."`, `AT+CMGL=4`, `AT+CMGR`, `AT+CMGS`, `AT+CMSS`, `AT+CMGD`, `AT+CUSD=...` | settings at start; calls, sends and deletes only on a user action |
+
+**Which ones are dangerous for this modem, and why.**
+
+1. **The burst.** The phone froze once after a run of seven queries (cause not
+   found, section 3). MM sends several dozen commands within seconds and
+   cannot be told "one command, then check the phone". Whatever the trigger
+   was, MM is the worst possible client for it. This is the main reason for
+   the filter-first plan.
+2. **`AT+CFUN=1`.** First radio emission of this phone with this kernel,
+   unprepared. (akprof2000 sent it first on his 3.0 kernel and it worked, believed.)
+3. **`AT+COPS=0` / `=?` / `AT+CGATT`.** Network search and attach: heavy work
+   for the ARM9 while it also serves our `proc_comm`. Suspects of section 3.
+4. **`ATZ`, `AT&C1`, `AT+CMEE`, `AT+CTZU`, `ATV1`.** Change the session; `ATV1`
+   also changes the format every other client sees (`smdat` accepts both; the
+   old numeric assumption of `smdd` users breaks).
+5. **`AT+CPIN="..."`.** With a wrong PIN burns a try; MM only sends it when
+   told. Do not give it a PIN until the SIM tests.
+6. **Emergency numbers.** MM does not dial by itself; `ATD` goes only with
+   `mmcli --voice-create-call`. Not part of any test.
+7. **Identity in the logs.** `ModemManager --debug` prints IMEI, IMSI, ICCID and
+   numbers. Never paste or commit those logs.
+
+**There is no way to put the read-only filter in front of ModemManager**: a pty
+has no udev event, and the driver deliberately does not filter. So the filter is
+used for everything *before* MM, MM goes last, without a SIM first, with the
+radio state read beforehand (if `AT+CFUN?` already says 1, MM's `+CFUN=1` is a
+no-op), and the step is the last one of the plan (section 10, step 11).
+Alternative if the lead wants a safety net in the kernel: a module parameter
+`readonly=1` that refuses lines other than the `atfilter.h` ones. Not written:
+the task said not to filter in the kernel; it is about 60 lines.
+
+## 10. Test plan for the next boot (desk work only, nothing was run on the phone)
+
+Rules for the whole plan: the user starts it; one change per step; after every
+step check `uname -r; uptime`, `dmesg | tail` and the `status` file; **at the
+first sign of trouble stop** (a refusal message, a lost channel, the phone
+slow or silent). Stopping is always safe for the channel: `kill` the client,
+`rmmod` (when nobody has the tty), or hold the power button, which resets the
+modem too (the channel is free again at the next boot, measured). The
+driver never closes the channel; nothing in this plan does.
+
+**Decisions for the lead before the morning**
+
+- How the module reaches the phone: (a) a new image with 0091 + 0092 + the
+  config line (pending files, new APKBUILD sums, kernel rebuild ~37 min), or
+  (b) the `.ko` built against the image-9 tree, loaded with `no_dt=1`
+  (`modinfo` must show the phone's `vermagic`; GCC 15 build, see section 8). (b)
+  needs no image.
+- Strongly advised: include patch 0090 in whatever is built. Without it a
+  modem hang freezes the phone silently with no log; with it the phone
+  survives and says `modem did not answer`. The tty driver makes this more likely
+  than before only by using the channel more.
+- Build the tools: `tools/build.sh OUTDIR` now also builds `smdtty-filter`.
+
+**Steps** (the phone is plugged in, reachable, fresh boot after a reset, nothing
+else touched `DS` this boot: no `smdd`, no `smdat`)
+
+0. PC: `tools/smdtty-test.sh` (must say `ALL OK`) and `tools/test.sh`.
+   Copy to the phone's `/run` (the rootfs may be read-only): the `.ko` (or use
+   the new image), `smdtty-filter`, `smemdump`. Open a second ssh session with
+   `dmesg -w`.
+1. Read only: `./smemdump --peek` (or the `smdat --dry-run`): `DS` must show
+   `apps CLOSED / modem OPENING`. If the modem half is not OPENING, the
+   phone was not reset since an earlier close: **reset it, do not go on.**
+2. One change: **load the module**, without touching the channel:
+   `insmod /run/htcleo-smd-tty.ko no_dt=1` (variant (a): `modprobe htcleo_smd_tty`).
+   Expect in dmesg: `channel DS found (cid 0, fifo 8192 ...): apps=CLOSED modem=OPENING;
+   nothing is written until the tty is opened`.
+   `ls -l /dev/ttyHTCLEO0`; `cat /sys/bus/platform/drivers/htcleo-smd-tty/*/status`
+   (`connected=0`); `udevadm info /dev/ttyHTCLEO0 | head -20` (a parent
+   device, no ModemManager tags yet); `./smemdump --peek` again: unchanged.
+   Anything else: `rmmod htcleo_smd_tty`, stop.
+3. One change: **open the channel with a human behind the filter.**
+   `/run/smdtty-filter --link /run/smd/DS 2>/run/filter.log &`. Expect dmesg
+   `connecting: apps=CLOSED modem=OPENING`, `channel DS opened: apps=OPENED
+   modem=OPENED, fifo 8192 bytes each way`; status `connected=1 open=1`.
+   `timeout 2 cat /run/smd/DS` shows `AT-Command Interpreter ready`.
+   Any `cannot use the channel` or `lost`: stop, copy dmesg.
+4. `AT` sent as `printf 'AT\r' > /run/smd/DS` while `timeout 2 cat /run/smd/DS`
+   reads: answer `0`. Then, one per step, checking the phone between:
+   `ATI`, `AT+CGMI`, `AT+CGMM`, `AT+CGMR`, `AT+CSQ`, `AT+CFUN?`, `AT+CREG?`,
+   `AT+CPIN?`, `AT+COPS?`, `AT+CGATT?` (the suspects of section 3 last). If
+   the phone dies, the culprit is the last query and the tty driver is cleared
+   (the same bytes went out in the user-space tests).
+5. One change: **close and reopen the tty.** `kill` the filter; wait 5 s;
+   `status` must still show `apps=OPENED modem=OPENED connected=1 open=0`;
+   dmesg must show nothing new. Start the filter again: there must be no new
+   `channel DS opened` line, and `AT` must answer.
+6. One change: **unload and reload.** Kill the filter, `rmmod htcleo_smd_tty`
+   (dmesg: `unloaded; the channel is left as it was (apps=OPENED modem=OPENED)`),
+   `smemdump --peek` still OPENED/OPENED, `insmod` again (`found ... apps=OPENED
+   modem=OPENED`), start the filter: `attached (it was already open)`, `AT`
+   answers. This is the attach path, never closing, on the real modem.
+7. Soak: filter running, nobody typing, 10 minutes: `status` counters, `top`
+   (CPU of `kworker`), `/proc/interrupts` unchanged, battery voltage slope vs
+   before. Expected: negligible. If the CPU use or battery is bad, raise
+   `closed_poll_ms` and `poll_ms` (they can be written at run time).
+8. Optional, on purpose: text results. `smdtty-filter --raw` (restart it),
+   send `ATV1`, then `AT`: answers should become `OK`. Does the modem accept
+   `ATE0`? (`ATE0` is what MM sends.) One command, one check. This changes only
+   the session format. Do **not** send `ATZ` yet.
+9. With a SIM (later, user decides): `AT+CPIN?`, `AT+CIMI` is private (do not
+   record), `AT+CFUN?`; only then, deliberately, `AT+CFUN=1` through
+   `--raw`, wait 6 to 10 s, `AT+CREG?`, `AT+COPS?`, `AT+CSQ`. As in section 5.
+10. Compare the filter's refusals in `/run/filter.log` with section 9: every
+    command MM may send that the filter refused is one that has not been tried
+    by hand. Try each on its own (with the lead), starting by the ones that
+    only set a mode (`AT+CMEE=1`, `ATX4`, `AT&C1`, `AT+CTZU=1`, `AT+CREG=2`,
+    `AT+CNMI=2,1,2,0,0`).
+11. **Last, only if 1 to 10 are good: ModemManager** (without a SIM first).
+    `rc-service modemmanager stop` and kill the filter (one program on the tty);
+    start `ModemManager --debug` by hand with the output to `/run/mm.log`
+    (private data: never paste it); install the rule by hand (see the comment
+    in `pkg/udev/90-htc-leo-modem.rules.not-installed`) and `udevadm trigger
+    --action=add /dev/ttyHTCLEO0`; watch `dmesg -w` and `grep -E '(-->|<--)'
+    /run/mm.log`. **Stop at the first doubtful line:** `kill` ModemManager,
+    `rm` the rule, `udevadm control --reload`. Then `mmcli -L`.
+
+## 11. Open questions (29 Dec)
+
+- **Does ModemManager survive numeric answers?** The modem answers `0` to
+  `AT` (V0). MM's AT parser expects `OK`. Its first `AT` may time out and it
+  may never get to its own `ATV1`. Possible fixes: send `ATV1` by hand once per
+  boot (step 8) before MM, or a udev-time one-shot. Check with the first MM test.
+- Does the modem accept `ATZ`, `ATE0`, `ATV1`, `ATX4`, `AT&C1`, `AT+CMEE=1`,
+  `AT+CTZU=1` and what do they change? Unknown, never sent.
+- The exact AT sequence of ModemManager 1.25.95 on this modem: traced only from
+  strings; a real trace needs a harmless target (e.g. a pty-backed fake modem
+  with a udev-visible tty on the PC: not done).
+- Is the first `AT` after the banner ever lost if the client writes before the
+  banner is read? Not seen.
+- What does the modem do when its output FIFO (8 KiB) is full? The driver avoids
+  it (`drain_closed`), nothing measured.
+- Suspend: the workqueue is freezable and the driver does nothing special; the
+  SMSM apps word is not touched at all (the AT channel worked with it at 0), so
+  whether the modem accepts the apps going to sleep without telling it is
+  unknown. Do not suspend during the first tests.
+- Interrupt instead of polling: needs the VIC offset fix of section 6; the
+  cost of polling at 10 ms (100 wakeups/s) is not measured (step 7).
+- Several openers (`filter` + MM, or two terminals): the tty layer allows it,
+  the modem sees interleaved commands. Not handled, not tested.
+- If the modem half ever leaves OPENED (crash, reset), the only way back is a
+  phone reset (the driver stays "lost" until the module is loaded again, and
+  then it will refuse a CLOSING/RESET modem). Same as `smdd`.
+- SMS sending needs Ctrl-Z framing and `>` prompts; the driver is a plain byte
+  pipe so it works, but the filter policies do not know it.
+- Audio (section 6 E) and data (F) are untouched.

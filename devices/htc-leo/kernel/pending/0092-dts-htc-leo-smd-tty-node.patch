@@ -1,0 +1,34 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: htc-leo: node of the htcleo-smd-tty driver
+
+The node only gives the driver the shared memory (smem_mem, the same region
+as the charger node) and the first doorbell word of the CSR block, 0xac100400
+(the SMD interrupt toward the modem). The driver reads the channel when it
+loads and writes it only at the first open of the tty.
+---
+diff --git a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+index 74a8c1d..393645c 100644
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -127,6 +127,21 @@
+ 		reg = <0xac10011c 0x4>;
+ 	};
+ 
++	/*
++	 * AT command channel "DS" of the modem (htcleo-smd-tty module): /dev/ttyHTCLEO0.
++	 * The channel lives in the shared memory (smem_mem, found by name in its
++	 * table); reg is the first doorbell word of the CSR block (apps -> modem
++	 * "SMD" interrupt). The driver reads the channel when it loads and writes it
++	 * only when the tty is opened for the first time (module parameter
++	 * autoconnect=1 does it at load). It never closes the channel. The modem
++	 * interrupt (VIC 0) cannot be used by Linux, the driver polls.
++	 */
++	smd-tty@ac100400 {
++		compatible = "htc,leo-smd-tty";
++		reg = <0xac100400 0x4>;
++		memory-region = <&smem_mem>;
++	};
++
+ 	reserved-memory {
+ 		#address-cells = <1>;
+ 		#size-cells = <1>;

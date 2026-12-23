@@ -1,0 +1,1029 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] tty: add the htcleo-smd-tty driver (HTC HD2 modem AT channel)
+
+The radio processor of the HD2 has an AT command interpreter on the shared
+memory channel "DS" (a stream in two 8 KiB rings). From user space it works
+(tools/smdd in the Cheip OS tree), but ModemManager cannot use a pty: it needs
+a real tty with a device parent and a udev event. This module is that tty,
+/dev/ttyHTCLEO0, with exactly the rules measured on the phone:
+
+ - the channel is opened once (modem half OPENING) or attached to (both halves
+   OPENED), any other state is refused with -EIO and nothing is written;
+ - it is NEVER closed: closing the tty, hanging it up, unloading the module or
+   rebooting do not write it (after apps CLOSED the modem goes CLOSING and
+   stays there until the phone is reset);
+ - the channel is only read until the first open of the tty (autoconnect=1
+   opens it at load);
+ - when the modem half leaves OPENED the tty is hung up and nothing more is
+   written;
+ - polling by delayed work (the modem interrupt is VIC irq 0, which Linux
+   cannot take): poll_ms 10 while the tty is open or data moves, 1..2 ms steps
+   inside a burst, closed_poll_ms 200 otherwise;
+ - /sys/devices/platform/.../status shows both halves and the counters.
+
+Nothing is filtered: whatever user space writes goes to the modem, radio
+commands included. The protocol lives in htcleo-smd-core.h, which has no
+kernel API and is also compiled on a PC against a fake modem
+(devices/htc-leo/tools/smdtty-test.sh).
+
+Config: CONFIG_HTCLEO_SMD_TTY=m. Compiles with gcc 15 and W=1 without a
+warning. Not tried on the phone.
+---
+diff --git a/drivers/tty/Kconfig b/drivers/tty/Kconfig
+index 149f3d5..1abbecf 100644
+--- a/drivers/tty/Kconfig
++++ b/drivers/tty/Kconfig
+@@ -424,6 +424,24 @@ config RPMSG_TTY
+ 	  To compile this driver as a module, choose M here: the module will be
+ 	  called rpmsg_tty.
+ 
++config HTCLEO_SMD_TTY
++	tristate "HTC HD2 modem AT channel (SMD) as a tty"
++	depends on OF && (ARCH_QCOM || COMPILE_TEST)
++	help
++	  Say M here to get /dev/ttyHTCLEO0, the AT command channel ("DS") of
++	  the radio processor of the HTC HD2 (QSD8250), through the shared
++	  memory the two processors use. The channel is opened once, or
++	  attached to when it is already open, and is never closed: closing it
++	  leaves the modem in a state nobody knows the way out of until the
++	  phone is reset.
++
++	  Nothing is filtered: whatever user space writes (ModemManager sends
++	  many AT commands by itself) goes to the modem, radio commands
++	  included. Read devices/htc-leo/TELEPHONY.md first.
++
++	  To compile this driver as a module, choose M here: the module will be
++	  called htcleo-smd-tty.
++
+ endif # TTY
+ 
+ source "drivers/tty/serdev/Kconfig"
+diff --git a/drivers/tty/Makefile b/drivers/tty/Makefile
+index 07aca51..2b25904 100644
+--- a/drivers/tty/Makefile
++++ b/drivers/tty/Makefile
+@@ -27,5 +27,6 @@ obj-$(CONFIG_GOLDFISH_TTY)	+= goldfish.o
+ obj-$(CONFIG_MIPS_EJTAG_FDC_TTY) += mips_ejtag_fdc.o
+ obj-$(CONFIG_VCC)		+= vcc.o
+ obj-$(CONFIG_RPMSG_TTY)		+= rpmsg_tty.o
++obj-$(CONFIG_HTCLEO_SMD_TTY)	+= htcleo-smd-tty.o
+ 
+ obj-y += ipwireless/
+diff --git a/drivers/tty/htcleo-smd-core.h b/drivers/tty/htcleo-smd-core.h
+new file mode 100644
+index 0000000..f50b52f
+--- /dev/null
++++ b/drivers/tty/htcleo-smd-core.h
+@@ -0,0 +1,359 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * htcleo-smd-core.h: the protocol of one SMD stream channel of the HTC HD2
++ * radio (the "DS" AT channel), written with no kernel API so that the very
++ * same code is compiled by the htcleo-smd-tty module and, on a PC, against a
++ * fake modem (devices/htc-leo/tools/smdtty-test.sh in the Cheip OS tree).
++ *
++ * The includer must provide, before including this file: the types u8 and
++ * u32, SMDC_MB() (a full memory barrier) and SMDC_STATIC_ASSERT(cond).
++ *
++ * A channel is two "half channels", one per CPU, 20 bytes each:
++ *   { state, flags (DSR CTS CD RI HEAD TAIL STATE), tail, head }
++ * The OWNER of a half writes its state, flags and HEAD (the write pointer of
++ * the data it sends); the OTHER CPU writes that half's TAIL (its read
++ * pointer). So Linux ("apps") writes apps.state, apps.flags, apps.head and
++ * modem.tail, and NEVER modem.state, modem.flags or modem.head.
++ *
++ * Rules, measured on the phone (see TELEPHONY.md, 23 Dec 2026):
++ *  - a free channel is apps CLOSED / modem OPENING: open it (apps OPENING,
++ *    the modem answers OPENED within 1 ms, apps OPENED);
++ *  - a channel OPENED on both sides is attached to, nothing is written (all
++ *    state lives in shared memory);
++ *  - any other combination is refused and NOTHING is written;
++ *  - the channel is NEVER closed: after apps CLOSED the modem goes CLOSING and
++ *    stays there until the phone is reset, and a modem in a state nobody
++ *    expects may stop servicing proc_comm (the freeze of 23 Dec).
++ *
++ * One deliberate difference from the user-space tools (smdchan.h): when the
++ * modem does not answer our OPENING in time, smdchan wrote CLOSED back; this
++ * code leaves OPENING alone (CLOSED is a close, which this code never writes)
++ * and finishes the handshake at the next connect if the modem answered late.
++ */
++#ifndef HTCLEO_SMD_CORE_H
++#define HTCLEO_SMD_CORE_H
++
++#define SMDC_SMEM_SIZE		0x100000u
++#define SMDC_TOC_ENTRIES	512u
++#define SMDC_ITEM_ALLOC_TBL	13u
++#define SMDC_ITEM_SMD_BASE	14u
++#define SMDC_ITEM_APPS_DEM	334u	/* present only in the N-way layout */
++#define SMDC_ITEM_FIFO_NWAY	338u
++#define SMDC_TYPE_MASK		0x0ffu
++#define SMDC_KIND_MASK		0xf00u
++#define SMDC_KIND_STREAM	0x100u
++
++#define SMDC_CLOSED		0u
++#define SMDC_OPENING		1u
++#define SMDC_OPENED		2u
++#define SMDC_FLUSHING		3u
++#define SMDC_CLOSING		4u
++#define SMDC_RESET		5u
++#define SMDC_RESET_OPENING	6u
++
++struct smdc_heap_info { u32 initialized, free_offset, heap_remaining, reserved; };
++struct smdc_heap_entry { u32 allocated, offset, size, reserved; };
++struct smdc_shared {
++	u32 proc_comm[16];
++	u32 version[32];
++	struct smdc_heap_info heap_info;
++	struct smdc_heap_entry heap_toc[SMDC_TOC_ENTRIES];
++};
++struct smdc_alloc_elm { char name[20]; u32 cid, ctype, ref_count; };
++struct smdc_half {
++	u32 state;
++	u8 fDSR, fCTS, fCD, fRI, fHEAD, fTAIL, fSTATE, fUNUSED;
++	u32 tail, head;
++};
++SMDC_STATIC_ASSERT(sizeof(struct smdc_half) == 20);
++SMDC_STATIC_ASSERT(sizeof(struct smdc_alloc_elm) == 32);
++
++struct smdc_env {
++	void *ctx;
++	void (*doorbell)(void *ctx);			/* apps -> modem, SMD doorbell 0 */
++	void (*sleep_ms)(void *ctx, unsigned int ms);	/* may sleep longer (tick granularity) */
++	u32 (*now_ms)(void *ctx);			/* monotonic, wraps */
++};
++
++struct smdc {
++	volatile struct smdc_half *snd;		/* apps half (we own it) */
++	volatile struct smdc_half *rcv;		/* modem half (read only, but its tail) */
++	volatile u8 *sdat, *rdat;		/* data we send, data we receive */
++	u32 fifo;				/* bytes per direction, power of two */
++	u32 cid, ctype;
++	const struct smdc_env *env;
++	int opening_pending;			/* we wrote OPENING, the modem has not answered yet */
++};
++
++static inline const char *smdc_sname(u32 s)
++{
++	static const char *const n[] = { "CLOSED", "OPENING", "OPENED", "FLUSHING", "CLOSING",
++					 "RESET", "RESET_OPENING" };
++	return s < 7 ? n[s] : "??";
++}
++
++/* --- finding the channel (read only) ----------------------------------- */
++
++static inline volatile void *smdc_item(volatile u8 *smem, u32 id, u32 *sz)
++{
++	volatile struct smdc_shared *s = (volatile struct smdc_shared *)smem;
++
++	if (id >= SMDC_TOC_ENTRIES || !s->heap_toc[id].allocated)
++		return 0;
++	if (s->heap_toc[id].offset > SMDC_SMEM_SIZE ||
++	    s->heap_toc[id].size > SMDC_SMEM_SIZE - s->heap_toc[id].offset)
++		return 0;
++	if (sz)
++		*sz = s->heap_toc[id].size;
++	return smem + s->heap_toc[id].offset;
++}
++
++/* NULL when found (c is filled, nothing is written), else a message */
++static inline const char *smdc_find(struct smdc *c, volatile u8 *smem, const char *name,
++				    const struct smdc_env *env)
++{
++	volatile struct smdc_shared *s = (volatile struct smdc_shared *)smem;
++	volatile struct smdc_alloc_elm *tbl;
++	volatile void *cp, *fp;
++	u32 sz, cs, fs, n, i;
++	int found = -1;
++
++	c->env = env;
++	c->opening_pending = 0;
++	if (!s->heap_info.initialized)
++		return "SMEM heap not initialized: the modem is not running";
++	if (!smdc_item(smem, SMDC_ITEM_APPS_DEM, 0) && !smdc_item(smem, SMDC_ITEM_FIFO_NWAY, 0))
++		return "not the N-way SMEM layout of the HD2 radio";
++	tbl = smdc_item(smem, SMDC_ITEM_ALLOC_TBL, &sz);
++	if (!tbl)
++		return "no channel allocation table";
++	for (n = 0; n < 64 && (n + 1) * sizeof(*tbl) <= sz; n++) {
++		int same = 1;
++
++		if (!tbl[n].ref_count)
++			continue;
++		for (i = 0; i < 20 && same; i++) {
++			char a = tbl[n].name[i];
++
++			same = a == name[i];
++			if (!a || !name[i])
++				break;
++		}
++		if (same && (tbl[n].ctype & SMDC_TYPE_MASK) == 0) {
++			found = n;
++			break;
++		}
++	}
++	if (found < 0)
++		return "channel not in the table";
++	c->cid = tbl[found].cid;
++	c->ctype = tbl[found].ctype;
++	if (c->cid >= 64)
++		return "channel number out of range";
++	cp = smdc_item(smem, SMDC_ITEM_SMD_BASE + c->cid, &cs);
++	fp = smdc_item(smem, SMDC_ITEM_FIFO_NWAY + c->cid, &fs);
++	if (!cp || !fp || cs < 40 || fs < 16 || (fs & (fs - 1)))
++		return "channel memory not found or not the v2 layout";
++	if ((c->ctype & SMDC_KIND_MASK) != SMDC_KIND_STREAM)
++		return "not a stream channel (DS is a stream)";
++	c->snd = (volatile struct smdc_half *)cp;
++	c->rcv = c->snd + 1;
++	c->fifo = fs / 2;
++	c->sdat = (volatile u8 *)fp;
++	c->rdat = (volatile u8 *)fp + c->fifo;
++	return 0;
++}
++
++static inline u32 smdc_mstate(struct smdc *c) { SMDC_MB(); return c->rcv->state; }
++static inline u32 smdc_astate(struct smdc *c) { SMDC_MB(); return c->snd->state; }
++
++/* --- writing our half ---------------------------------------------------- */
++
++/* our state + the three modem-control lines, then tell the modem */
++static inline void smdc_set_state(struct smdc *c, u32 n)
++{
++	u8 on = n == SMDC_OPENED;
++
++	c->snd->fDSR = on;
++	c->snd->fCTS = on;
++	c->snd->fCD = on;
++	SMDC_MB();
++	c->snd->state = n;
++	c->snd->fSTATE = 1;
++	SMDC_MB();
++	c->env->doorbell(c->env->ctx);
++}
++
++/* wait (2 ms steps, at most 'ms' of real time) until the modem half is 'want'; returns the state last seen */
++static inline u32 smdc_wait_modem(struct smdc *c, u32 want, unsigned int ms)
++{
++	u32 s = smdc_mstate(c), t0 = c->env->now_ms(c->env->ctx);
++
++	while (s != want && c->env->now_ms(c->env->ctx) - t0 < ms) {
++		c->env->sleep_ms(c->env->ctx, 2);
++		s = smdc_mstate(c);
++	}
++	return s;
++}
++
++static inline int smdc_ptrs_ok(struct smdc *c)
++{
++	return !((c->rcv->head | c->rcv->tail | c->snd->head | c->snd->tail) & ~(c->fifo - 1));
++}
++
++/*
++ * Open a free channel or attach to an open one. 0 on success (*attached = 1
++ * when the channel was already OPENED on both sides). Otherwise -1 with a
++ * message in *why; nothing is written in every refusal case, and after a
++ * modem that stays silent only our own OPENING is left (see the header).
++ * wait_free_ms: how long to wait for the modem to show OPENING;
++ * wait_open_ms: how long to wait for it to answer OPENED.
++ */
++static inline int smdc_connect(struct smdc *c, unsigned int wait_free_ms,
++			       unsigned int wait_open_ms, const char **why, int *attached)
++{
++	u32 a = smdc_astate(c), s;
++
++	*attached = 0;
++	if (a == SMDC_OPENED) {
++		/* an earlier owner left it open: attach, write nothing */
++		s = smdc_wait_modem(c, SMDC_OPENED, 100);
++		if (s != SMDC_OPENED) {
++			*why = "apps half is OPENED but the modem half is not (modem closed or reset): nothing written";
++			return -1;
++		}
++		if (!smdc_ptrs_ok(c)) {
++			*why = "FIFO pointers outside the FIFO: channel state not trustworthy: nothing written";
++			return -1;
++		}
++		*attached = 1;
++		return 0;
++	}
++	if (a == SMDC_OPENING && c->opening_pending) {
++		/* our own earlier OPENING that the modem did not answer in time */
++		s = smdc_wait_modem(c, SMDC_OPENED, wait_open_ms);
++		if (s != SMDC_OPENED) {
++			*why = "the modem still does not answer our OPENING (nothing more written)";
++			return -1;
++		}
++		goto answered;
++	}
++	if (a != SMDC_CLOSED) {
++		*why = "apps half is neither CLOSED nor OPENED: another owner or an unclean earlier run: nothing written";
++		return -1;
++	}
++	s = smdc_wait_modem(c, SMDC_OPENING, wait_free_ms);
++	if (s != SMDC_OPENING) {
++		*why = "the modem half is not OPENING: not a free channel (after a close the modem stays CLOSING "
++		       "until the phone is reset; or it is not ready): nothing written";
++		return -1;
++	}
++	c->env->sleep_ms(c->env->ctx, 20);		/* stable, not a transient */
++	if (smdc_mstate(c) != SMDC_OPENING) {
++		*why = "the modem half did not stay OPENING: nothing written";
++		return -1;
++	}
++	/* our own pointers only: our read pointer of the modem's data, our write pointer */
++	c->rcv->tail = 0;
++	c->snd->head = 0;
++	c->snd->fHEAD = c->snd->fTAIL = 0;
++	c->opening_pending = 1;
++	smdc_set_state(c, SMDC_OPENING);
++
++	s = smdc_wait_modem(c, SMDC_OPENED, wait_open_ms);
++	if (s != SMDC_OPENED) {
++		*why = "the modem did not answer OPENED in time (apps left OPENING, not closed)";
++		return -1;
++	}
++answered:
++	smdc_set_state(c, SMDC_OPENED);
++	c->opening_pending = 0;
++	c->env->sleep_ms(c->env->ctx, 20);
++	if (smdc_mstate(c) != SMDC_OPENED) {
++		*why = "the modem left OPENED right after the handshake (apps left OPENED, nothing more written)";
++		return -1;
++	}
++	return 0;
++}
++
++/*
++ * Is the channel still as we left it? 0 yes; else -1 with a message. Called
++ * before every transfer: after a failure the caller must stop writing.
++ */
++static inline int smdc_check(struct smdc *c, const char **why)
++{
++	if (smdc_mstate(c) != SMDC_OPENED) {
++		*why = "the modem half left OPENED (crash, reset or close)";
++		return -1;
++	}
++	if (smdc_astate(c) != SMDC_OPENED) {
++		*why = "the apps half is not OPENED any more (someone else wrote it)";
++		return -1;
++	}
++	if (!smdc_ptrs_ok(c)) {
++		*why = "FIFO pointers outside the FIFO";
++		return -1;
++	}
++	return 0;
++}
++
++/* --- data ------------------------------------------------------------------ */
++
++static inline u32 smdc_rx_avail(struct smdc *c)
++{
++	SMDC_MB();
++	return (c->rcv->head - c->rcv->tail) & (c->fifo - 1);
++}
++
++/* copy up to len bytes the modem sent, WITHOUT consuming them */
++static inline u32 smdc_rx_peek(struct smdc *c, u8 *buf, u32 len)
++{
++	u32 n = smdc_rx_avail(c), tail = c->rcv->tail & (c->fifo - 1), i;
++
++	if (n > len)
++		n = len;
++	for (i = 0; i < n; i++)
++		buf[i] = c->rdat[(tail + i) & (c->fifo - 1)];
++	return n;
++}
++
++/* we have used n bytes: move our read pointer (the modem's half tail) */
++static inline void smdc_rx_consume(struct smdc *c, u32 n)
++{
++	u32 tail = c->rcv->tail & (c->fifo - 1);
++
++	if (!n)
++		return;
++	SMDC_MB();
++	c->rcv->tail = (tail + n) & (c->fifo - 1);
++	c->snd->fTAIL = 1;
++	SMDC_MB();
++	c->env->doorbell(c->env->ctx);
++}
++
++static inline u32 smdc_tx_room(struct smdc *c)
++{
++	SMDC_MB();
++	return (c->fifo - 1) - ((c->snd->head - c->snd->tail) & (c->fifo - 1));
++}
++
++/* send as much of buf as fits; returns the number of bytes taken */
++static inline u32 smdc_tx(struct smdc *c, const u8 *buf, u32 len)
++{
++	u32 n = smdc_tx_room(c), head = c->snd->head & (c->fifo - 1), i;
++
++	if (n > len)
++		n = len;
++	if (!n)
++		return 0;
++	for (i = 0; i < n; i++)
++		c->sdat[(head + i) & (c->fifo - 1)] = buf[i];
++	SMDC_MB();
++	c->snd->head = (head + n) & (c->fifo - 1);
++	c->snd->fHEAD = 1;
++	SMDC_MB();
++	c->env->doorbell(c->env->ctx);
++	return n;
++}
++
++#endif /* HTCLEO_SMD_CORE_H */
+diff --git a/drivers/tty/htcleo-smd-tty.c b/drivers/tty/htcleo-smd-tty.c
+new file mode 100644
+index 0000000..90aa0b5
+--- /dev/null
++++ b/drivers/tty/htcleo-smd-tty.c
+@@ -0,0 +1,587 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * HTC HD2 modem: the "DS" shared-memory channel (an AT interpreter) as a tty.
++ *
++ * The radio processor (ARM9) of the QSD8250 shares memory with Linux; its AT
++ * command channel "DS" is a stream of bytes in two 8 KiB rings. This driver
++ * does what the smdd user-space bridge of the Cheip OS tree does, inside the
++ * kernel, so that the channel is a real /dev/ttyHTCLEO0 with a udev event and
++ * a parent device (ModemManager needs that; it cannot use a pty).
++ *
++ * The protocol is in htcleo-smd-core.h (shared with the PC test bench). The
++ * rules that matter, all measured on the phone:
++ *   - the channel is opened ONCE (modem half OPENING -> apps OPENING -> modem
++ *     OPENED -> apps OPENED) or attached to when both halves are already
++ *     OPENED; any other state is refused with -EIO and nothing is written;
++ *   - it is NEVER closed. Closing the tty, hanging it up, removing the module
++ *     or rebooting does not write the channel: after apps CLOSED the modem
++ *     goes CLOSING and stays there until the phone is reset, and a modem in an
++ *     unexpected state may stop answering proc_comm, which freezes the phone;
++ *   - the channel is not touched at all (apart from reading its states) until
++ *     the first open of the tty, unless the "autoconnect" parameter is set;
++ *   - if the modem half leaves OPENED, the tty is hung up, nothing more is
++ *     written and every open returns -EIO until the module is loaded again.
++ *
++ * The modem interrupt is VIC irq 0, which Linux cannot take (irq 0 means "no
++ * interrupt"), so a delayed work polls: every "poll_ms" (10) while the tty is
++ * open, with 1 to 2 ms steps while data moves, every "closed_poll_ms" while
++ * nobody has it open.
++ *
++ * WARNING. Nothing is filtered here. Whatever user space writes goes to the
++ * modem, including radio commands (AT+CFUN, AT+COPS, ATD, vendor commands).
++ * ModemManager sends many AT commands by itself when it finds a port. See
++ * devices/htc-leo/TELEPHONY.md before letting it near this device.
++ */
++#include <linux/delay.h>
++#include <linux/device.h>
++#include <linux/io.h>
++#include <linux/jiffies.h>
++#include <linux/kfifo.h>
++#include <linux/ktime.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/platform_device.h>
++#include <linux/spinlock.h>
++#include <linux/tty.h>
++#include <linux/tty_flip.h>
++#include <linux/tty_port.h>
++#include <linux/workqueue.h>
++
++#define SMDC_MB()			mb()
++#define SMDC_STATIC_ASSERT(c)		static_assert(c)
++#include "htcleo-smd-core.h"
++
++#define TXQ_SIZE	2048
++#define HD2_SMEM_BASE	0x00100000UL	/* what the device tree says too (smem_mem) */
++#define HD2_CSR_SMD_BELL 0xac100400UL	/* CSR block + 0x400: apps -> modem SMD doorbell */
++
++static unsigned int poll_ms = 10;
++module_param(poll_ms, uint, 0644);
++MODULE_PARM_DESC(poll_ms, "poll period in ms while the tty is open or data moved (5..1000, default 10)");
++
++static unsigned int closed_poll_ms = 200;
++module_param(closed_poll_ms, uint, 0644);
++MODULE_PARM_DESC(closed_poll_ms, "poll period in ms while nobody has the tty open (default 200)");
++
++static bool drain_closed = true;
++module_param(drain_closed, bool, 0644);
++MODULE_PARM_DESC(drain_closed, "after the tty was opened once, discard what the modem sends while it is closed (default Y); before that, and when N, it stays in the modem's 8 KiB FIFO");
++
++static bool trace;
++module_param(trace, bool, 0644);
++MODULE_PARM_DESC(trace, "log the number of bytes moved by each pass (never their content)");
++
++static unsigned int connect_wait_ms = 1000;
++module_param(connect_wait_ms, uint, 0444);
++MODULE_PARM_DESC(connect_wait_ms, "how long the first open waits for the modem half to show OPENING (default 1000)");
++
++static unsigned int open_wait_ms = 5000;
++module_param(open_wait_ms, uint, 0444);
++MODULE_PARM_DESC(open_wait_ms, "how long the modem has to answer OPENED (default 5000)");
++
++static bool no_dt;
++module_param(no_dt, bool, 0444);
++MODULE_PARM_DESC(no_dt, "no device tree node: create the platform device at load, SMEM 0x00100000 and the doorbell at 0xac100400 (default N)");
++
++static bool autoconnect;
++module_param(autoconnect, bool, 0444);
++MODULE_PARM_DESC(autoconnect, "open or attach the channel when the driver binds instead of at the first tty open (default N)");
++
++struct htcleo_smd {
++	struct device *dev;
++	struct tty_driver *driver;
++	struct tty_port port;
++	struct smdc ch;
++	struct smdc_env env;
++	void __iomem *smem;
++	void __iomem *csr;			/* doorbells, SMD is the first word */
++	struct workqueue_struct *wq;
++	struct delayed_work work;
++	DECLARE_KFIFO(txq, u8, TXQ_SIZE);
++	spinlock_t txlock;
++	struct mutex connect_lock;
++	bool found;			/* the channel was found in SMEM (read only) */
++	bool connected;			/* opened or attached by us */
++	bool lost;			/* the modem left OPENED: nothing is written any more */
++	bool stopping;
++	bool seen_open;			/* the tty has been opened at least once */
++	bool tx_full;
++	unsigned long busy_until;
++	unsigned long rx_bytes, tx_bytes, dropped;
++};
++
++/* --- the environment of the shared protocol code ------------------------- */
++
++static void smd_doorbell(void *ctx)
++{
++	struct htcleo_smd *s = ctx;
++
++	wmb();
++	writel(1, s->csr);
++}
++
++static void smd_sleep_ms(void *ctx, unsigned int ms)
++{
++	usleep_range(ms * 1000, ms * 1000 + 500);
++}
++
++static u32 smd_now_ms(void *ctx)
++{
++	return jiffies_to_msecs(jiffies);
++}
++
++static unsigned int clamp_poll(unsigned int ms, unsigned int lo)
++{
++	return clamp(ms, lo, 1000U);
++}
++
++/* --- polling ----------------------------------------------------------------- */
++
++static void smd_lost(struct htcleo_smd *s, const char *why)
++{
++	if (s->lost)
++		return;
++	s->lost = true;
++	dev_err(s->dev, "%s: apps=%s modem=%s. Nothing more is written to the channel; the tty is hung up and "
++		"opens fail with -EIO until the driver is loaded again\n", why,
++		smdc_sname(smdc_astate(&s->ch)), smdc_sname(smdc_mstate(&s->ch)));
++	kfifo_reset_out(&s->txq);
++	tty_port_tty_hangup(&s->port, false);
++}
++
++/* one pass over both directions; true when bytes moved */
++static bool smd_pass(struct htcleo_smd *s)
++{
++	bool moved = false, open = tty_port_initialized(&s->port);
++	unsigned int rx = 0, tx = 0, i, n, w;
++	u8 buf[128];
++
++	/* modem -> tty. Consume only what the tty took. */
++	for (i = 0; i < 4; i++) {
++		n = smdc_rx_peek(&s->ch, buf, sizeof(buf));
++		if (!n)
++			break;
++		if (open) {
++			w = tty_insert_flip_string(&s->port, buf, n);
++			if (w) {
++				smdc_rx_consume(&s->ch, w);
++				rx += w;
++			}
++			if (w < n)
++				break;		/* the tty is full: try again next pass */
++		} else if (drain_closed && s->seen_open) {
++			smdc_rx_consume(&s->ch, n);
++			s->dropped += n;
++			moved = true;
++		} else {
++			break;			/* stays in the modem's FIFO */
++		}
++	}
++	if (rx) {
++		tty_flip_buffer_push(&s->port);
++		s->rx_bytes += rx;
++		moved = true;
++	}
++
++	/* tty -> modem */
++	for (i = 0; i < 4; i++) {
++		n = kfifo_out_peek(&s->txq, buf, sizeof(buf));
++		if (!n)
++			break;
++		w = smdc_tx(&s->ch, buf, n);
++		if (!w)
++			break;			/* modem FIFO full */
++		kfifo_skip_count(&s->txq, w);
++		tx += w;
++	}
++	if (tx) {
++		s->tx_bytes += tx;
++		moved = true;
++		if (s->tx_full && kfifo_avail(&s->txq)) {
++			s->tx_full = false;
++			tty_port_tty_wakeup(&s->port);
++		}
++	}
++	if (trace && (rx || tx))
++		dev_info(s->dev, "pass: modem->tty %u bytes, tty->modem %u bytes\n", rx, tx);
++	return moved;
++}
++
++static void smd_poll(struct work_struct *work)
++{
++	struct htcleo_smd *s = container_of(to_delayed_work(work), struct htcleo_smd, work);
++	bool moved = false;
++	const char *why;
++	unsigned int pass, ms;
++
++	if (s->stopping || !s->connected || s->lost)
++		return;
++	for (pass = 0; pass < 10; pass++) {
++		if (smdc_check(&s->ch, &why)) {
++			smd_lost(s, why);
++			return;
++		}
++		moved = smd_pass(s);
++		if (!moved)
++			break;
++		s->busy_until = jiffies + msecs_to_jiffies(300);
++		usleep_range(1000, 2000);
++	}
++	ms = (tty_port_initialized(&s->port) || time_before(jiffies, s->busy_until)) ?
++	     clamp_poll(poll_ms, 5) : clamp_poll(closed_poll_ms, 5);
++	if (!s->stopping)
++		queue_delayed_work(s->wq, &s->work, msecs_to_jiffies(ms));
++}
++
++/* --- connecting ---------------------------------------------------------------- */
++
++/* Called with connect_lock held. The only place that writes the channel besides the poll. */
++static int smd_connect(struct htcleo_smd *s)
++{
++	const char *why = NULL, *err;
++	int attached, ret;
++
++	if (s->lost)
++		return -EIO;
++	if (s->connected)
++		return 0;
++	err = smdc_find(&s->ch, (volatile u8 *)s->smem, "DS", &s->env);
++	if (err) {
++		dev_err(s->dev, "channel DS: %s (nothing written)\n", err);
++		return -EIO;
++	}
++	s->found = true;
++	dev_info(s->dev, "connecting: apps=%s modem=%s\n", smdc_sname(smdc_astate(&s->ch)),
++		 smdc_sname(smdc_mstate(&s->ch)));
++	ret = smdc_connect(&s->ch, connect_wait_ms, open_wait_ms, &why, &attached);
++	if (ret) {
++		dev_err(s->dev, "cannot use the channel: %s (apps=%s modem=%s)\n", why,
++			smdc_sname(smdc_astate(&s->ch)), smdc_sname(smdc_mstate(&s->ch)));
++		return -EIO;
++	}
++	s->connected = true;
++	dev_info(s->dev, "channel DS %s: apps=%s modem=%s, fifo %u bytes each way\n",
++		 attached ? "attached (it was already open)" : "opened",
++		 smdc_sname(smdc_astate(&s->ch)), smdc_sname(smdc_mstate(&s->ch)), s->ch.fifo);
++	s->busy_until = jiffies + msecs_to_jiffies(300);
++	queue_delayed_work(s->wq, &s->work, 0);
++	return 0;
++}
++
++/* --- tty ----------------------------------------------------------------------- */
++
++static int smd_tty_install(struct tty_driver *driver, struct tty_struct *tty)
++{
++	struct htcleo_smd *s = driver->driver_state;
++
++	return tty_port_install(&s->port, driver, tty);
++}
++
++static int smd_tty_open(struct tty_struct *tty, struct file *filp)
++{
++	struct htcleo_smd *s = container_of(tty->port, struct htcleo_smd, port);
++
++	return tty_port_open(&s->port, tty, filp);
++}
++
++/* the last close of the tty does NOT close the channel: see port_shutdown() */
++static void smd_tty_close(struct tty_struct *tty, struct file *filp)
++{
++	struct htcleo_smd *s = container_of(tty->port, struct htcleo_smd, port);
++
++	tty_port_close(&s->port, tty, filp);
++}
++
++static void smd_tty_hangup(struct tty_struct *tty)
++{
++	struct htcleo_smd *s = container_of(tty->port, struct htcleo_smd, port);
++
++	tty_port_hangup(&s->port);
++}
++
++static int port_activate(struct tty_port *port, struct tty_struct *tty)
++{
++	struct htcleo_smd *s = container_of(port, struct htcleo_smd, port);
++	int ret;
++
++	mutex_lock(&s->connect_lock);
++	ret = smd_connect(s);
++	mutex_unlock(&s->connect_lock);
++	return ret;
++}
++
++/*
++ * Last close or hangup. Deliberately empty with respect to the channel: it
++ * stays OPENED, the poll goes on (slowly) and drains what the modem sends.
++ */
++static void port_shutdown(struct tty_port *port)
++{
++	struct htcleo_smd *s = container_of(port, struct htcleo_smd, port);
++
++	s->seen_open = true;	/* from now on the modem's output is discarded while closed (drain_closed) */
++}
++
++static const struct tty_port_operations smd_port_ops = {
++	.activate = port_activate,
++	.shutdown = port_shutdown,
++};
++
++static ssize_t smd_tty_write(struct tty_struct *tty, const u8 *buf, size_t count)
++{
++	struct htcleo_smd *s = container_of(tty->port, struct htcleo_smd, port);
++	unsigned int n;
++
++	if (READ_ONCE(s->lost) || !READ_ONCE(s->connected))
++		return -EIO;
++	n = kfifo_in_spinlocked(&s->txq, buf, count, &s->txlock);
++	if (n < count)
++		s->tx_full = true;
++	if (n)
++		mod_delayed_work(s->wq, &s->work, 0);
++	return n;
++}
++
++static unsigned int smd_tty_write_room(struct tty_struct *tty)
++{
++	struct htcleo_smd *s = container_of(tty->port, struct htcleo_smd, port);
++
++	return s->lost ? 0 : kfifo_avail(&s->txq);
++}
++
++static unsigned int smd_tty_chars_in_buffer(struct tty_struct *tty)
++{
++	struct htcleo_smd *s = container_of(tty->port, struct htcleo_smd, port);
++
++	return s->lost ? 0 : kfifo_len(&s->txq);
++}
++
++static int smd_tty_tiocmget(struct tty_struct *tty)
++{
++	struct htcleo_smd *s = container_of(tty->port, struct htcleo_smd, port);
++
++	return (s->connected && !s->lost) ? TIOCM_CAR | TIOCM_DSR | TIOCM_CTS : 0;
++}
++
++static const struct tty_operations smd_tty_ops = {
++	.install = smd_tty_install,
++	.open = smd_tty_open,
++	.close = smd_tty_close,
++	.hangup = smd_tty_hangup,
++	.write = smd_tty_write,
++	.write_room = smd_tty_write_room,
++	.chars_in_buffer = smd_tty_chars_in_buffer,
++	.tiocmget = smd_tty_tiocmget,
++};
++
++/* --- sysfs: read only status, safe at any time (reads SMEM, never writes) ---- */
++
++static ssize_t status_show(struct device *dev, struct device_attribute *attr, char *out)
++{
++	struct htcleo_smd *s = dev_get_drvdata(dev);
++
++	if (!s->found)
++		return sysfs_emit(out, "channel not found\n");
++	return sysfs_emit(out, "apps=%s modem=%s connected=%d lost=%d open=%d rx=%lu tx=%lu dropped=%lu "
++			  "modem_fifo_pending=%u tx_queue=%u\n",
++			  smdc_sname(smdc_astate(&s->ch)), smdc_sname(smdc_mstate(&s->ch)),
++			  s->connected, s->lost, tty_port_initialized(&s->port),
++			  s->rx_bytes, s->tx_bytes, s->dropped, smdc_rx_avail(&s->ch), kfifo_len(&s->txq));
++}
++static DEVICE_ATTR_RO(status);
++
++static struct attribute *smd_attrs[] = {
++	&dev_attr_status.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(smd);
++
++/* --- platform driver --------------------------------------------------------------- */
++
++static int smd_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct device_node *mem;
++	struct resource res;
++	struct htcleo_smd *s;
++	struct device *tdev;
++	const char *err;
++	int ret;
++
++	s = devm_kzalloc(dev, sizeof(*s), GFP_KERNEL);
++	if (!s)
++		return -ENOMEM;
++	s->dev = dev;
++	INIT_KFIFO(s->txq);
++	spin_lock_init(&s->txlock);
++	mutex_init(&s->connect_lock);
++	INIT_DELAYED_WORK(&s->work, smd_poll);
++	s->env.ctx = s;
++	s->env.doorbell = smd_doorbell;
++	s->env.sleep_ms = smd_sleep_ms;
++	s->env.now_ms = smd_now_ms;
++	platform_set_drvdata(pdev, s);
++
++	if (dev->of_node) {
++		mem = of_parse_phandle(dev->of_node, "memory-region", 0);
++		if (!mem)
++			return dev_err_probe(dev, -EINVAL, "no memory-region (the SMEM)\n");
++		ret = of_address_to_resource(mem, 0, &res);
++		of_node_put(mem);
++		if (ret)
++			return dev_err_probe(dev, ret, "bad memory-region\n");
++	} else {
++		res.start = HD2_SMEM_BASE;
++		res.end = HD2_SMEM_BASE + SMDC_SMEM_SIZE - 1;
++	}
++	if (resource_size(&res) < SMDC_SMEM_SIZE)
++		return dev_err_probe(dev, -EINVAL, "the SMEM region is smaller than 1 MiB\n");
++	s->smem = devm_ioremap(dev, res.start, SMDC_SMEM_SIZE);
++	if (!s->smem)
++		return -ENOMEM;
++	s->csr = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(s->csr))
++		return PTR_ERR(s->csr);
++
++	/* read only: where is DS and in which state is it? */
++	err = smdc_find(&s->ch, (volatile u8 *)s->smem, "DS", &s->env);
++	if (err) {
++		dev_warn(dev, "channel DS not usable now: %s; the tty will refuse to open\n", err);
++	} else {
++		s->found = true;
++		dev_info(dev, "channel DS found (cid %u, fifo %u bytes each way): apps=%s modem=%s; "
++			 "nothing is written until the tty is opened%s\n", s->ch.cid, s->ch.fifo,
++			 smdc_sname(smdc_astate(&s->ch)), smdc_sname(smdc_mstate(&s->ch)),
++			 autoconnect ? " (autoconnect: now)" : "");
++	}
++
++	s->wq = alloc_ordered_workqueue("htcleo-smd", WQ_FREEZABLE);
++	if (!s->wq)
++		return -ENOMEM;
++
++	s->driver = tty_alloc_driver(1, TTY_DRIVER_REAL_RAW | TTY_DRIVER_DYNAMIC_DEV);
++	if (IS_ERR(s->driver)) {
++		ret = PTR_ERR(s->driver);
++		goto err_wq;
++	}
++	s->driver->driver_name = "htcleo-smd-tty";
++	s->driver->name = "ttyHTCLEO";
++	s->driver->type = TTY_DRIVER_TYPE_SERIAL;
++	s->driver->subtype = SERIAL_TYPE_NORMAL;
++	s->driver->init_termios = tty_std_termios;
++	s->driver->init_termios.c_iflag = 0;
++	s->driver->init_termios.c_oflag = 0;
++	s->driver->init_termios.c_lflag = 0;
++	s->driver->init_termios.c_cflag = B115200 | CS8 | CREAD | CLOCAL;
++	s->driver->driver_state = s;
++	tty_set_operations(s->driver, &smd_tty_ops);
++	tty_port_init(&s->port);
++	s->port.ops = &smd_port_ops;
++	s->port.close_delay = 0;
++	s->port.closing_wait = HZ;
++	ret = tty_register_driver(s->driver);
++	if (ret)
++		goto err_port;
++	tdev = tty_port_register_device(&s->port, s->driver, 0, dev);
++	if (IS_ERR(tdev)) {
++		ret = PTR_ERR(tdev);
++		goto err_unreg;
++	}
++	if (autoconnect) {
++		mutex_lock(&s->connect_lock);
++		smd_connect(s);		/* the failure is logged; the tty exists and refuses to open */
++		mutex_unlock(&s->connect_lock);
++	}
++	return 0;
++
++err_unreg:
++	tty_unregister_driver(s->driver);
++err_port:
++	tty_port_destroy(&s->port);
++	tty_driver_kref_put(s->driver);
++err_wq:
++	destroy_workqueue(s->wq);
++	return ret;
++}
++
++/* Unloading does not write the channel: it stays OPENED for the next load to attach to. */
++static void smd_remove(struct platform_device *pdev)
++{
++	struct htcleo_smd *s = platform_get_drvdata(pdev);
++
++	s->stopping = true;
++	cancel_delayed_work_sync(&s->work);
++	tty_unregister_device(s->driver, 0);
++	tty_unregister_driver(s->driver);
++	tty_driver_kref_put(s->driver);
++	tty_port_destroy(&s->port);
++	destroy_workqueue(s->wq);
++	dev_info(&pdev->dev, "unloaded; the channel is left as it was (apps=%s modem=%s), nothing written\n",
++		 s->found ? smdc_sname(smdc_astate(&s->ch)) : "?", s->found ? smdc_sname(smdc_mstate(&s->ch)) : "?");
++}
++
++/* reboot or poweroff: never close the channel */
++static void smd_shutdown(struct platform_device *pdev)
++{
++}
++
++static const struct of_device_id smd_of_match[] = {
++	{ .compatible = "htc,leo-smd-tty" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, smd_of_match);
++
++static struct platform_driver smd_driver = {
++	.probe = smd_probe,
++	.remove = smd_remove,
++	.shutdown = smd_shutdown,
++	.driver = {
++		.name = "htcleo-smd-tty",
++		.of_match_table = smd_of_match,
++		.dev_groups = smd_groups,
++	},
++};
++
++static struct platform_device *manual_pdev;
++
++static int __init smd_init(void)
++{
++	struct device_node *np;
++	int ret;
++
++	ret = platform_driver_register(&smd_driver);
++	if (ret || !no_dt)
++		return ret;
++	/* a kernel without the device tree node: make the platform device here */
++	np = of_find_compatible_node(NULL, NULL, "htc,leo-smd-tty");
++	if (np) {
++		of_node_put(np);
++		pr_info("htcleo-smd-tty: the device tree has the node, no_dt ignored\n");
++		return 0;
++	}
++	{
++		struct resource bell = DEFINE_RES_MEM_NAMED(HD2_CSR_SMD_BELL, 4, "smd-doorbell");
++
++		manual_pdev = platform_device_register_simple("htcleo-smd-tty", PLATFORM_DEVID_NONE, &bell, 1);
++	}
++	if (IS_ERR(manual_pdev)) {
++		ret = PTR_ERR(manual_pdev);
++		manual_pdev = NULL;
++		platform_driver_unregister(&smd_driver);
++		return ret;
++	}
++	return 0;
++}
++
++static void __exit smd_exit(void)
++{
++	platform_device_unregister(manual_pdev);	/* NULL is fine; the channel is not touched */
++	platform_driver_unregister(&smd_driver);
++}
++module_init(smd_init);
++module_exit(smd_exit);
++
++MODULE_DESCRIPTION("HTC HD2 modem AT channel (SMD DS) as a tty");
++MODULE_AUTHOR("XerlB");
++MODULE_LICENSE("GPL");
