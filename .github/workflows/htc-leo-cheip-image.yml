@@ -192,7 +192,12 @@ jobs:
             echo "source of $C restored from an older cache entry"
             exit 0
           fi
-          curl -fsSL --retry 10 --retry-delay 60 --retry-all-errors \
+          # codeload.github.com serves the same archive without the redirect
+          # that answers 429 to the runners; the archive URL stays as a fallback.
+          curl -fsSL --retry 3 --retry-delay 20 --retry-all-errors \
+            -o "kernel-src/linux-htc-leo-$C.tar.gz" \
+            "https://codeload.github.com/HTC-Leo-Revival-Project/linux/tar.gz/$C" \
+          || curl -fsSL --retry 10 --retry-delay 60 --retry-all-errors \
             -o "kernel-src/linux-htc-leo-$C.tar.gz" \
             "https://github.com/HTC-Leo-Revival-Project/linux/archive/$C.tar.gz"
 
