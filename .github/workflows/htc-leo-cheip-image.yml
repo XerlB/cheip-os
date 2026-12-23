@@ -175,6 +175,8 @@ jobs:
         with:
           path: kernel-src
           key: htc-leo-src-${{ hashFiles('devices/htc-leo/kernel/APKBUILD') }}
+          # the source only changes with _commit: an older cache entry is good
+          restore-keys: htc-leo-src-
 
       - name: Kernel source, downloaded
         if: steps.src.outputs.cache-hit != 'true'
@@ -182,6 +184,10 @@ jobs:
           # GitHub often answers 429 to abuild's single try: retry here
           C="$(sed -n 's/^_commit="\(.*\)"/\1/p' devices/htc-leo/kernel/APKBUILD)"
           mkdir -p kernel-src
+          if [ -s "kernel-src/linux-htc-leo-$C.tar.gz" ]; then
+            echo "source of $C restored from an older cache entry"
+            exit 0
+          fi
           curl -fsSL --retry 10 --retry-delay 60 --retry-all-errors \
             -o "kernel-src/linux-htc-leo-$C.tar.gz" \
             "https://github.com/HTC-Leo-Revival-Project/linux/archive/$C.tar.gz"
