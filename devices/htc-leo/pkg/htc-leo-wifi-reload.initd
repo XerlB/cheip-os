@@ -1,0 +1,47 @@
+#!/sbin/openrc-run
+# HTC HD2: bring the Wi-Fi up when the driver's first start at boot failed.
+#
+# On the HD2 the first firmware command of brcmfmac sometimes times out at boot
+# (brcmf_bus_started: failed: -110); loading the driver once more works. This
+# service waits for the first attempt, and only when there is no wlan0 and the
+# nvram is on the phone, it unloads and loads the driver ONCE. When wlan0 is
+# there it does nothing. Remove it when the driver starts reliably.
+
+description="Load the Wi-Fi driver again once if wlan0 is missing"
+
+depend() {
+	need localmount
+	after modules udev
+	before networkmanager
+}
+
+start() {
+	[ -e /lib/firmware/brcm/brcmfmac4329-sdio.txt ] || {
+		einfo "no Wi-Fi nvram on this phone, nothing to do"
+		return 0
+	}
+	(
+		# the driver's own first try ends about 15 s after power on
+		i=0
+		while [ "$i" -lt 45 ]; do
+			[ -d /sys/class/net/wlan0 ] && exit 0
+			i=$((i + 1))
+			sleep 1
+		done
+		logger -t htc-leo-wifi "no wlan0 after 45 s: loading brcmfmac again"
+		rmmod brcmfmac_wcc brcmfmac 2>/dev/null
+		sleep 3
+		modprobe brcmfmac
+		j=0
+		while [ "$j" -lt 20 ]; do
+			[ -d /sys/class/net/wlan0 ] && {
+				logger -t htc-leo-wifi "wlan0 is there"
+				exit 0
+			}
+			j=$((j + 1))
+			sleep 1
+		done
+		logger -t htc-leo-wifi "still no wlan0 after the second load"
+	) >/dev/null 2>&1 &
+	return 0
+}
