@@ -1,0 +1,41 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] brcmfmac: set oob_irq_requested before request_irq()
+
+With a level interrupt whose line is already asserted (the BCM4329 host-wake
+line of the HTC HD2), the interrupt fires inside request_irq(). The handler
+disables the line, and the DPC enables it again, but brcmf_sdio_clrintr()
+does that only when oob_irq_requested is set. The flag was set after
+request_irq() returned. On a single CPU with preemption the DPC can run to
+its end before that: the line then stays disabled for good, no interrupt
+ever arrives and the first firmware command times out
+(brcmf_bus_started: failed: -110, "dongle is not responding").
+
+Set the flag before request_irq() and clear it if the request fails.
+---
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c
+@@ -108,14 +108,23 @@ int brcmf_sdiod_intr_register(struct brcmf_sdio_dev *sdiodev)
+ 		spin_lock_init(&sdiodev->irq_en_lock);
+ 		sdiodev->irq_en = true;
+ 
++		/* A level interrupt whose line is already asserted fires inside
++		 * request_irq(). The handler disables the line and the DPC
++		 * enables it again, but only when oob_irq_requested is set
++		 * (brcmf_sdio_clrintr()). On a single CPU the DPC can run to
++		 * its end before request_irq() returns: with the flag set
++		 * afterwards the line stays disabled for good and the first
++		 * firmware command times out. Set the flag first.
++		 */
++		sdiodev->oob_irq_requested = true;
+ 		ret = request_irq(pdata->oob_irq_nr, brcmf_sdiod_oob_irqhandler,
+ 				  pdata->oob_irq_flags, "brcmf_oob_intr",
+ 				  &sdiodev->func1->dev);
+ 		if (ret != 0) {
++			sdiodev->oob_irq_requested = false;
+ 			brcmf_err("request_irq failed %d\n", ret);
+ 			return ret;
+ 		}
+-		sdiodev->oob_irq_requested = true;
+ 
+ 		ret = enable_irq_wake(pdata->oob_irq_nr);
+ 		if (ret != 0) {
