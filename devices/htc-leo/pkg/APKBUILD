@@ -2,7 +2,7 @@
 maintainer="XerlB <xerlb@users.noreply.github.com>"
 pkgname=cheip-device-htc-leo
 pkgver=0.1
-pkgrel=7
+pkgrel=8
 pkgdesc="Cheip OS: HTC HD2 (htc-leo) device settings"
 url="https://github.com/cheipstudio-cmyk/cheip-os"
 arch="noarch"
@@ -22,6 +22,9 @@ package() {
 	install -Dm644 "$srcdir"/modprobe-htc-leo.conf "$pkgdir"/etc/modprobe.d/91-htc-leo.conf
 	# the Wi-Fi driver often fails its first start at boot: load it once more
 	install -Dm755 "$srcdir"/htc-leo-wifi-reload.initd "$pkgdir"/etc/init.d/htc-leo-wifi-reload
+	# enabled here too: the rc-update of the post-install did not take effect in the image build
+	mkdir -p "$pkgdir"/etc/runlevels/default
+	ln -sf /etc/init.d/htc-leo-wifi-reload "$pkgdir"/etc/runlevels/default/htc-leo-wifi-reload
 }
 
 sha512sums="SKIP"
