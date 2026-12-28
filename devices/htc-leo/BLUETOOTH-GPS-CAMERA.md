@@ -18,6 +18,21 @@ Ranking by what can be done soon:
 
 ## 1. Bluetooth
 
+### Status (28 December 2026): works on the phone
+
+- Bluetooth is in the **default device tree** (patch 0062; the old `-bt` file
+  is only an include now). `hci0` comes up at every boot.
+- The radio needs the patch RAM file `brcm/BCM4329B1.hcd`, which is not in
+  this repository. Put it on the phone with
+  `tools/htc-leo-bt-install.sh --iface <interface> --cycle` (public generic
+  BCM4329 patch, checked on the PC before sending; or your own HTC file with
+  `--file`). After it, the kernel says `BCM4329B1 ... Patch` and
+  `Generic FMRX 37.4 MHz`, and a scan found a nearby phone. Not tried yet:
+  pairing, data, audio, the chip's Bluetooth address (it has a made-up one
+  after the patch), low power mode (`host-wakeup`), `max-speed`.
+- Do not use `btattach` on this phone (it left three processes stuck); the
+  serdev path of the device tree is the one that works.
+
 ### What the hardware is
 
 The BCM4329 combo chip: Wi-Fi on SDIO (`sdcc1`), Bluetooth on UART1DM. From
