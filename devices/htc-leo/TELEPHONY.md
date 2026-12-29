@@ -618,3 +618,12 @@ else touched `DS` this boot: no `smdd`, no `smdat`)
 - SMS sending needs Ctrl-Z framing and `>` prompts; the driver is a plain byte
   pipe so it works, but the filter policies do not know it.
 - Audio (section 6 E) and data (F) are untouched.
+
+## 12. Test results on the phone (image 12, 29 Dec 2026)
+
+Tested by hand with `htcleo_smd_tty` and `smdtty-filter`, read-only queries only, one at a time:
+
+- Channel `DS` opens cleanly (apps and modem both OPENED); closing the tty and opening it again does not reopen the channel; unloading and loading the module leaves it open and the driver says "attached (it was already open)".
+- Answers: `AT`, `ATI`, `AT+CGMI`, `AT+CGMM`, `AT+CGMR`, `AT+CSQ` (99,99), `AT+CREG?` (0,0), `AT+CPIN?` (SIM not inserted), `AT+COPS?` (2), `AT+CGATT?` (0). No SIM was present.
+- A few minutes with the channel open: no CPU use, no extra interrupts.
+- **Warning:** on the first run, the phone froze (ping answered, sshd did not) right after `AT+CFUN?`. It did not repeat on the second boot, where `AT+CFUN?` was not sent. Do not send `AT+CFUN?` until it is understood.
