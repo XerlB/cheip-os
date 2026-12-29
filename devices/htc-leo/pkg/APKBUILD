@@ -2,7 +2,7 @@
 maintainer="XerlB <xerlb@users.noreply.github.com>"
 pkgname=cheip-device-htc-leo
 pkgver=0.1
-pkgrel=9
+pkgrel=10
 pkgdesc="Cheip OS: HTC HD2 (htc-leo) device settings"
 url="https://github.com/cheipstudio-cmyk/cheip-os"
 arch="noarch"

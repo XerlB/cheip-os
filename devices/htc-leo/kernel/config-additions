@@ -73,4 +73,6 @@ CONFIG_BRCMDBG=y
 # Image 7 (tested on the phone one change per boot):
 # microp sensors as a module (blacklisted, loaded by hand), PM debug for the suspend test ladder
 CONFIG_HTCLEO_MICROP_SENSORS=m
+# SMD AT channel of the modem (patches 0091, 0092); module, loaded by hand
+CONFIG_HTCLEO_SMD_TTY=m
 CONFIG_PM_DEBUG=y

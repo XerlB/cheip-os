@@ -3,7 +3,7 @@ maintainer="XerlB <xerlb@users.noreply.github.com>"
 _flavor="htc-leo"
 pkgname=linux-htc-leo
 pkgver=7.1.6
-pkgrel=11
+pkgrel=12
 # branch winceclocks: clocks through PCOM_CLK_REGIME_SEC_* (the modem of this phone
 # refuses PCOM_CLKCTL_RPC_ENABLE), 7 commits after 17e4827
 _commit="1bf29457e869449cdf1aa111d6f1100259881cc3"
@@ -66,6 +66,9 @@ source="
 	0074-clk-qsd8250-set-the-uart1dm-rate-with-sel-speed.patch
 	0080-drm-tiny-add-htcleo-mdp3-display-driver.patch
 	0081-dts-htc-leo-mdp-node.patch
+	0090-mfd-msm-proc_comm-give-up-after-2s.patch
+	0091-tty-add-the-htcleo-smd-tty-modem-at-channel-driver.patch
+	0092-dts-htc-leo-smd-tty-node.patch
 	"
 builddir="$srcdir/linux-$_commit"
 
@@ -96,7 +99,7 @@ package() {
 
 sha512sums="
 9eca506489b104b6a97a7168ad6cc6ff2e92fe1030537ae87f50ff016725b91cba4e68a19d5e3c070a070ab0c97057bfd30c24d827a959cbd84a9fe8059a8e39  linux-htc-leo-1bf29457e869449cdf1aa111d6f1100259881cc3.tar.gz
-afa091aa973fe29e8497dd82f5c5338314d82d83ded19871d4732a5aa9a4aba6b2c928eaffb88e256dfcd39939257fe9b6e879b78af8a0500f75de109038dd4b  config-htc-leo.armv7
+8d43dd1f8273da6454d45dcdaa1f3493e57a4c3f1b15502197975521ca2623080de85a35bec5af585343059f63414e329b70a70069f60ca25fde094a262a8008  config-htc-leo.armv7
 f842ec47180d59943503704c837f013f43c4d83430331bc308ed88e5a9df0e9f870574e1728d7b0ac7635dfbd6889d80274e9cd9a6288994cfa8f9a0caf5a7f2  0001-usb-chipidea-msm-qsd8250-force-session-valid.patch
 d664d94aa871c0e7792d1d61d79f094b37801b36047172cd22abe450ff549d7f8e1cd477c6544ad848e906a7fd0487ad635d4d62ddeafbc2720728ffe18f36ac  0002-dts-htc-leo-usb-clock-and-key-matrix.patch
 147c0e57d9efe0f553fad3ad80003c69700754a92f32d0beacc19d645c0bf75d61480ee80c8e40fdd89acbdf0d7cc925d12bf0c11e6776c29970a0e50a6cb97e  0003-input-touchscreen-add-htc-leo-touchscreen-driver.patch
@@ -126,4 +129,7 @@ f3cd06b452e8337fe6bc9946fed04008d5441a445715f62eac71b0893be79f25038c0b00fbc0261e
 d37c0f7b539a2e2c5960402f591e7340650aab9f7d878869ea6e53368098afa2077f775dd3c3bfeacf9be572a683cc0a3fc42a7c6b6bec1e9acb5c55e89fe6a5  0074-clk-qsd8250-set-the-uart1dm-rate-with-sel-speed.patch
 7442932a22e90233b3d5ed00b80963e7ede95e48340331bdb3ede70c4dcc9d9781f2043fbe96532a35fe286f75a16e65980d14d1493171e8107f2b4ed741cb26  0080-drm-tiny-add-htcleo-mdp3-display-driver.patch
 3fcbc87ed6e0a97d16a77775f8837a39d1d92d892d31b1d0295988e13fc9439b1d653a69aea028589c4fb5b9dbafcc43491f0f857973d7754ae3dfd79914a5e4  0081-dts-htc-leo-mdp-node.patch
+70731fc3e56e73909b920130f8dde5decc1e4c88eff8f60cad04ce7f387a2390c2804bcb8fb382810cbe42563838528d0207d1ba64677e6a409a44e60d66c825  0090-mfd-msm-proc_comm-give-up-after-2s.patch
+252445e8faf65d36e50b9c3bd1c8419f76a36b0a6341917443678aa9920c0dc1f4569582407b65675f3142514ccc0be4b4422b0fa4674847e0310b8c76018c63  0091-tty-add-the-htcleo-smd-tty-modem-at-channel-driver.patch
+f3bd82897e6d3552e5cf17705e189873524181d04e0b8ac8f0bde55d01f0272782c8f859a6efc939539e4c3f83f745f2394d38c7f017c5c6c1486ee1bc47cfb9  0092-dts-htc-leo-smd-tty-node.patch
 "
