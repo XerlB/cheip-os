@@ -52,6 +52,40 @@ applies: open only when the modem half says OPENING, write only our own half,
 never close. The channels `DIAG`, `CONTROL` and `DATA1..` are also
 CLOSED/OPENING and must be left alone.
 
+## Step B, first results (29 Dec 2026, image 12)
+
+Tool: `tools/rpcprobe.c` (user space, same library as `smdat`/`smdd`; opens
+`RPCCALL` once, never closes it).
+
+- Opening works: apps OPENED, modem OPENED. Listening alone: the modem sends
+  one router frame, a HELLO (32-byte header of 8 little-endian words, then a
+  20-byte control message; command 2, rest zero).
+- After our own HELLO (same bytes) the modem announces **37 servers** in one
+  burst, as NEW_SERVER control messages (command 4, then program, version, pid
+  0, cid 1). Programs seen: 0x30000000 (cm), 0x30000003 (wms),
+  0x30000005 (misc_modem_apis), 0x3000000c (i2c), 0x3000000e (nv),
+  0x30000012 (pbmlib), 0x30000014 (mvs), 0x30000016 (gsdi), 0x3000001b (uim),
+  0x30000024 (smd_port_mgr), 0x30000025 (bus_perf), 0x3000003b (diag),
+  0x30000043 (rfm), 0x30000048 (time_remote_atom, version 0x00010002),
+  0x3000005e (ftm_bt), 0x30000060 (pmapp_gen), 0x30000061 (pm_lib, version
+  0x00010001), 0x30000066 (tlmm_remote_atom), 0x30000089 (vbatt_remote)
+  and others. Names come from the public table `smd_rpc_sym` of the Android
+  msm kernel tree.
+- **No audio program is announced** (no audmgr 0x30000013, no snd 0x30000002,
+  no adsp 0x3000000a/b). Sound on this phone is therefore not an ONC RPC
+  service of this router: it is the DAL channels of the audio DSP (see the
+  older project's `q6audio` / `dal_audio`), which are other SMD channels. The
+  RPC router is still needed (pmic speaker amplifier, time, battery), but the
+  audio client has to talk DAL.
+- **The NULL call froze the phone.** One data frame (RPC call, procedure 0)
+  to the program 0x30000048 (time_remote_atom) at address 0/1: the tool
+  printed the frame it sent, then ping still answered but sshd stopped
+  answering and did not come back in 3 minutes (same signature as the freeze
+  after `AT+CFUN?` on the AT channel). Hard reset needed. Do not repeat this
+  call. Open question: is the destination address (pid 0, cid 1 from the
+  announcement) right, and is the freeze caused by what the modem does next
+  rather than by the call itself.
+
 ## Plan (each step small, each step keeps the phone safe)
 
 A. `RPCCALL` first, read only: look at the channel in shared memory with
