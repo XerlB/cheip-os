@@ -6,7 +6,7 @@
 # Usage: ./smdtty-test.sh [PATCH]    (needs gcc, awk; about 20 s)
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-patch=${1:-$here/../kernel/pending/0091-tty-add-the-htcleo-smd-tty-modem-at-channel-driver.patch}
+patch=${1:-$here/../kernel/0091-tty-add-the-htcleo-smd-tty-modem-at-channel-driver.patch}
 [ -f "$patch" ] || { echo "no patch $patch"; exit 2; }
 w=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$w"' EXIT
