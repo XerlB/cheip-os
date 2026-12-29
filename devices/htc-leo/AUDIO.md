@@ -43,6 +43,15 @@ and is only useful once the modem part of `TELEPHONY.md` is complete.
   `0x1081513`, Bluetooth headset speaker `0x1081519` and microphone
   `0x1081518`.
 
+## Step A, read only (29 Dec 2026, image 12, fresh boot)
+
+`smemdump` shows `RPCCALL` (channel 2, 8192-byte FIFOs, packet kind not
+known yet) as: apps CLOSED, modem OPENING, both FIFOs empty. This is the same
+fresh state `DS` had before the tty driver opened it, so the same method
+applies: open only when the modem half says OPENING, write only our own half,
+never close. The channels `DIAG`, `CONTROL` and `DATA1..` are also
+CLOSED/OPENING and must be left alone.
+
 ## Plan (each step small, each step keeps the phone safe)
 
 A. `RPCCALL` first, read only: look at the channel in shared memory with
