@@ -1,0 +1,68 @@
+# HTC HD2: audio (design notes, nothing implemented yet)
+
+State of December 2026. Nothing here was run on the phone with sound: no
+sound tests until the owner agrees. The facts come from reading the sources
+and from the notes of an older project that ran a 3.0 Android kernel on the
+same phone (`work/ref/akprof_status.md`, kept outside git).
+
+## What the hardware needs
+
+The sound does not go through a normal codec on a bus. On this phone it is
+three layers, all on the radio side:
+
+1. **ONC RPC to the modem over the SMD channel `RPCCALL`.** The speaker
+   amplifier (`pmic_spkr_*`), the analog codec switches and the routing are
+   reached this way. The headphone amplifier is the exception: it is a plain
+   GPIO (157), already described in kernel patch 0040.
+2. **The audio DSP (Q6, "DAL" audio).** It plays the PCM, applies the volume
+   and the route. The downstream driver is `q6audio` with `dal_audio.h`.
+3. **A calibration file (`default.acdb`, about 1.5 kB).** It comes from the
+   Android system image. It is a vendor file: it must be read from the
+   owner's own phone by an installer script, like the Wi-Fi nvram and the
+   Bluetooth firmware, and never go into git.
+
+Voice during a call is the same path (route plus volume plus "start voice")
+and is only useful once the modem part of `TELEPHONY.md` is complete.
+
+## What the older project found (useful, not copied)
+
+- The RPC router only registers its transport on the SMD "open" event. If the
+  channel is already open when Linux starts (the case after Windows Mobile or
+  the boot loader opened it), the event never comes and the router sees one
+  service instead of 44. The fix there was to check the channel after
+  `smd_open()` and send the event by hand. Our `htcleo-smd-tty` driver
+  already meets the same situation for `DS` and handles it ("attached (it was
+  already open)"); the RPC side must do the same and never close the channel.
+- With a working router: the speaker plays, the voice path no longer crashes
+  the kernel (it ran out of memory before, because the RPC services were
+  missing).
+- The analog codec must not be closed at the end of a playback, or the next
+  playback is silent until the route changes.
+- Volume is a percentage 0..100; the RPC call refuses values above.
+- Device ids seen in the downstream code: headphones `0x107ac8a`, speaker
+  `0x1081513`, Bluetooth headset speaker `0x1081519` and microphone
+  `0x1081518`.
+
+## Plan (each step small, each step keeps the phone safe)
+
+A. `RPCCALL` first, read only: look at the channel in shared memory with
+   `smemdump` (state of both halves) before writing anything. Same rules as
+   the modem: write only our own half, never close.
+B. A small RPC router driver (client side only) that can call one harmless
+   remote procedure, for example read a version. Test with a log, no sound.
+C. The DAL audio client: open the audio device, switch route, set volume,
+   with PCM left out. Check the answers.
+D. PCM to the DSP through a buffer in shared memory, behind a normal ALSA
+   card, so that the Cheip shell and PipeWire need nothing special.
+E. Voice calls, after TELEPHONY.md is done.
+
+Steps A to C can be tested without sound. Step D is the first one that makes
+noise and needs the owner next to the phone.
+
+## Cheaper partial route: Bluetooth audio
+
+A2DP to a headset needs no DSP: BlueZ and PipeWire encode in software on the
+CPU (Scorpion, 998 MHz: SBC is cheap enough) and send it over the UART the
+Bluetooth chip already uses. The remaining work is image packages (BlueZ audio
+plugin, PipeWire) and a headset to try. Hands-free (SCO) voice is different:
+it needs the chip's PCM pins routed through the audio DSP.
