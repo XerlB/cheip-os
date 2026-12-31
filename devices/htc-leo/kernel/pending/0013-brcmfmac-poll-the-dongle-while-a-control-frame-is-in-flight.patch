@@ -1,0 +1,200 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] brcmfmac: poll the dongle while a control frame is in flight, wait for the clock by polling
+
+On the HTC HD2 (BCM4329 on SDIO, out-of-band host-wake interrupt) the first
+firmware command after boot times out (brcmf_bus_started: failed: -110) and a
+second driver load a minute later works. The cause is not known yet. Two
+places of the driver can wait for an interrupt that never comes, and in both
+the DPC is never run again until the 2.5 s timeouts end the command:
+
+ - the control frame has been queued (brcmf_sdio_bus_txctl) but the DPC found
+   the backplane clock not yet available and went to CLK_PENDING, waiting for
+   the "clock available" interrupt;
+ - the control frame was sent, the dongle answered, but the host-wake line did
+   not reach the driver (brcmf_sdio_bus_rxctl waits for the DPC).
+
+Two changes, both with a module parameter to go back to the stock behaviour:
+
+ - ctl_poll_ms (default 50, 0 = off): while a control frame is in flight and
+   nothing woke the waiter for that long, run the DPC as the interrupt handler
+   would (ipend = 1). The DPC then reads the dongle's status, takes the
+   answer, finishes a pending clock request and re-enables the interrupt line.
+   One line says that it happened ("no control answer after 50 ms ... asking
+   the dongle for its status" and, when the answer was found,
+   "control answer found after N poll(s)"), so a boot log tells whether the
+   interrupt was lost.
+ - ht_pend (default 0): the DPC asks for the backplane clock with pendok =
+   false, i.e. polls for it (it may sleep) instead of going to CLK_PENDING.
+
+The wait loop of brcmf_sdio_dcmd_resp_wait() also sets the task state before
+each schedule_timeout() (the stock loop sets it once and then spins on spurious
+wake-ups).
+
+Compiled for armv7 with the phone's config (gcc 15, W=1 on sdio.c: no
+warning); not run on the hardware.
+---
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c
+@@ -39,6 +39,29 @@
+ #define DCMD_RESP_TIMEOUT	msecs_to_jiffies(2500)
+ #define CTL_DONE_TIMEOUT	msecs_to_jiffies(2500)
+ 
++/*
++ * While a control frame is in flight (sent, or waiting for its answer) look
++ * at the dongle every ctl_poll_ms milliseconds if nothing woke us up: run the
++ * DPC as the out-of-band interrupt handler would. Safety net for an interrupt
++ * that never reaches the host (HTC HD2: first firmware command after boot).
++ * 0 = interrupts only (stock behaviour).
++ */
++static int brcmf_sdio_ctl_poll_ms = 50;
++module_param_named(ctl_poll_ms, brcmf_sdio_ctl_poll_ms, int, 0644);
++MODULE_PARM_DESC(ctl_poll_ms,
++		 "Poll the dongle every N ms while a control frame is in flight, 0 = interrupts only");
++
++/*
++ * Stock behaviour: when the backplane clock is not available at once, wait in
++ * CLK_PENDING for the "clock available" interrupt. If that interrupt does not
++ * come the DPC is never run again. Default here: poll for the clock instead
++ * (the DPC may sleep).
++ */
++static bool brcmf_sdio_ht_pend;
++module_param_named(ht_pend, brcmf_sdio_ht_pend, bool, 0644);
++MODULE_PARM_DESC(ht_pend,
++		 "Wait for the clock-available interrupt (stock) instead of polling for the backplane clock");
++
+ /* watermark expressed in number of words */
+ #define DEFAULT_F2_WATERMARK    0x8
+ #define CY_4373_F2_WATERMARK    0x40
+@@ -500,6 +523,7 @@
+ 	u16 ctrl_frame_len;
+ 	bool ctrl_frame_stat;
+ 	int ctrl_frame_err;
++	uint ctl_polls;		/* polls made for the control frame in flight */
+ 
+ 	spinlock_t txq_lock;		/* protect bus->txq */
+ 	wait_queue_head_t ctrl_wait;
+@@ -1725,18 +1749,57 @@
+ 	return num;
+ }
+ 
++static void brcmf_sdio_ctl_poll(struct brcmf_sdio *bus, const char *what)
++{
++	struct brcmf_sdio_dev *sdiod = bus->sdiodev;
++
++	if (sdiod->state != BRCMF_SDIOD_DATA)
++		return;
++
++	if (!bus->ctl_polls++)
++		brcmf_info("no %s after %d ms (clkstate %u, oob irq enabled %d, interrupts so far %u): asking the dongle for its status\n",
++			   what, brcmf_sdio_ctl_poll_ms, bus->clkstate,
++			   sdiod->irq_en, bus->sdcnt.intrcount);
++
++	bus->sdcnt.pollcnt++;
++	atomic_set(&bus->ipend, 1);
++	bus->dpc_triggered = true;
++	queue_work(bus->brcmf_wq, &bus->datawork);
++}
++
++static int brcmf_sdio_ctl_poll_slice(void)
++{
++	int ms = READ_ONCE(brcmf_sdio_ctl_poll_ms);
++
++	return ms > 0 ? msecs_to_jiffies(ms) : 0;
++}
++
+ static int brcmf_sdio_dcmd_resp_wait(struct brcmf_sdio *bus, uint *condition,
+ 				     bool *pending)
+ {
+ 	DECLARE_WAITQUEUE(wait, current);
+ 	int timeout = DCMD_RESP_TIMEOUT;
++	int slice = brcmf_sdio_ctl_poll_slice();
+ 
+ 	/* Wait until control frame is available */
+ 	add_wait_queue(&bus->dcmd_resp_wait, &wait);
+-	set_current_state(TASK_INTERRUPTIBLE);
+ 
+-	while (!(*condition) && (!signal_pending(current) && timeout))
+-		timeout = schedule_timeout(timeout);
++	for (;;) {
++		set_current_state(TASK_INTERRUPTIBLE);
++		if (READ_ONCE(*condition) || signal_pending(current) ||
++		    !timeout)
++			break;
++		if (slice && timeout > slice) {
++			int left = schedule_timeout(slice);
++
++			timeout -= slice - left;
++			/* a whole slice and nobody woke us up */
++			if (!left && !READ_ONCE(*condition))
++				brcmf_sdio_ctl_poll(bus, "control answer");
++		} else {
++			timeout = schedule_timeout(timeout);
++		}
++	}
+ 
+ 	if (signal_pending(current))
+ 		*pending = true;
+@@ -2623,7 +2686,7 @@
+ 	}
+ 
+ 	/* Make sure backplane clock is on */
+-	brcmf_sdio_bus_sleep(bus, false, true);
++	brcmf_sdio_bus_sleep(bus, false, brcmf_sdio_ht_pend);
+ 
+ 	/* Pending interrupt indicates new device status */
+ 	if (atomic_read(&bus->ipend) > 0) {
+@@ -2931,6 +2994,32 @@
+ }
+ #endif				/* DEBUG */
+ 
++/* wait until the DPC has sent the control frame, polling the dongle meanwhile */
++static void brcmf_sdio_ctrl_done_wait(struct brcmf_sdio *bus)
++{
++	unsigned long end = jiffies + CTL_DONE_TIMEOUT;
++	int slice = brcmf_sdio_ctl_poll_slice();
++
++	if (!slice) {
++		wait_event_interruptible_timeout(bus->ctrl_wait,
++						 !bus->ctrl_frame_stat,
++						 CTL_DONE_TIMEOUT);
++		return;
++	}
++
++	while (bus->ctrl_frame_stat && time_before(jiffies, end)) {
++		long left = wait_event_interruptible_timeout(bus->ctrl_wait,
++						!bus->ctrl_frame_stat,
++						min_t(unsigned long, slice,
++						      end - jiffies));
++
++		if (left < 0)	/* signal */
++			break;
++		if (!left && bus->ctrl_frame_stat)
++			brcmf_sdio_ctl_poll(bus, "completion of the control frame");
++	}
++}
++
+ static int
+ brcmf_sdio_bus_txctl(struct device *dev, unsigned char *msg, uint msglen)
+ {
+@@ -2949,9 +3038,9 @@
+ 	wmb();
+ 	bus->ctrl_frame_stat = true;
+ 
++	bus->ctl_polls = 0;
+ 	brcmf_sdio_trigger_dpc(bus);
+-	wait_event_interruptible_timeout(bus->ctrl_wait, !bus->ctrl_frame_stat,
+-					 CTL_DONE_TIMEOUT);
++	brcmf_sdio_ctrl_done_wait(bus);
+ 	ret = 0;
+ 	if (bus->ctrl_frame_stat) {
+ 		sdio_claim_host(bus->sdiodev->func1);
+@@ -3272,6 +3361,9 @@
+ 	if (rxlen) {
+ 		brcmf_dbg(CTL, "resumed on rxctl frame, got %d expected %d\n",
+ 			  rxlen, msglen);
++		if (bus->ctl_polls)
++			brcmf_info("control answer found after %u poll(s): the out-of-band interrupt did not come in time\n",
++				   bus->ctl_polls);
+ 	} else if (timeleft == 0) {
+ 		brcmf_err("resumed on timeout\n");
+ 		brcmf_sdio_checkdied(bus);

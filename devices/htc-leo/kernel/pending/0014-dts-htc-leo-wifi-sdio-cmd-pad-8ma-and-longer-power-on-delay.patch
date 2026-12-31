@@ -1,0 +1,57 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: htc-leo: Wi-Fi SDIO CMD pad at 8 mA as downstream, 200 ms after WL_REG_ON
+
+Two small differences with the HTC downstream kernel
+(board-htcleo-mmc.c, wifi_on_gpio_table / htcleo_wifi_power):
+
+ - the CMD pad (GPIO 55) is set to 8 mA there, the four DAT pads to 4 mA, the
+   CLK pad to 8 mA. The device tree had 4 mA on CMD too.
+ - after WL_REG_ON goes high the first SDIO access came only about a second
+   later on Android (the framework's card-detect delay); here it followed the
+   100 ms of mmc-pwrseq-simple. 200 ms gives margin.
+
+Neither is known to be the cause of the first-start failure of the chip (the
+chip enumerates, takes the firmware and answers F2 at boot); they bring the
+board closer to the sequence that is known to work. Checked with dtc only.
+---
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -157,12 +157,20 @@
+ 			drive-strength = <8>;
+ 		};
+ 
+-		cmd-dat-pins {
+-			pins = "gpio51", "gpio52", "gpio53", "gpio54", "gpio55";
++		/* downstream (board-htcleo-mmc.c, wifi_on_gpio_table): DAT0-3 4 mA, CMD 8 mA, all pulled up */
++		dat-pins {
++			pins = "gpio51", "gpio52", "gpio53", "gpio54";
+ 			function = "func1";
+ 			bias-pull-up;
+ 			drive-strength = <4>;
+ 		};
++
++		cmd-pins {
++			pins = "gpio55";
++			function = "func1";
++			bias-pull-up;
++			drive-strength = <8>;
++		};
+ 	};
+ 
+ 	wlan_irq_default: wlan-irq-default {
+@@ -364,7 +372,14 @@
+ 	wlan_pwrseq: wlan-pwrseq {
+ 		compatible = "mmc-pwrseq-simple";
+ 		reset-gpios = <&gpio 129 GPIO_ACTIVE_LOW>;
+-		post-power-on-delay-ms = <100>;
++		/*
++		 * Downstream (htcleo_wifi_power): pins, 50 ms, RFTX rail, 100 ms,
++		 * WL_REG_ON high, 100 ms, and the Android framework asks for the
++		 * card scan about 1 s later. Here the first SDIO command follows
++		 * the delay below: 200 ms is a margin, 100 ms already enumerated
++		 * the chip.
++		 */
++		post-power-on-delay-ms = <200>;
+ 		power-off-delay-us = <100000>;
+ 	};
+ };
