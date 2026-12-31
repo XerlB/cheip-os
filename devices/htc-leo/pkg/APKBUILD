@@ -2,7 +2,7 @@
 maintainer="XerlB <xerlb@users.noreply.github.com>"
 pkgname=cheip-device-htc-leo
 pkgver=0.1
-pkgrel=10
+pkgrel=11
 pkgdesc="Cheip OS: HTC HD2 (htc-leo) device settings"
 url="https://github.com/cheipstudio-cmyk/cheip-os"
 arch="noarch"
@@ -10,7 +10,7 @@ license="GPL-3.0-or-later"
 depends="cheip-shell postmarketos-ui-cheip openssh-server linux-firmware-brcm"
 install="$pkgname.post-install"
 options="!check"
-source="shell.env ssh-usb.conf sysctl-htc-leo.conf prefs.default modprobe-htc-leo.conf htc-leo-wifi-reload.initd htc-leo-bt-patch.initd"
+source="shell.env ssh-usb.conf sysctl-htc-leo.conf prefs.default modprobe-htc-leo.conf htc-leo-wifi-reload.initd modules-load-htc-leo-bt.conf"
 
 package() {
 	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
@@ -25,9 +25,10 @@ package() {
 	# enabled here too: the rc-update of the post-install did not take effect in the image build
 	mkdir -p "$pkgdir"/etc/runlevels/default
 	ln -sf /etc/init.d/htc-leo-wifi-reload "$pkgdir"/etc/runlevels/default/htc-leo-wifi-reload
-	# Bluetooth: the chip needs its patch RAM file once the disk is mounted
-	install -Dm755 "$srcdir"/htc-leo-bt-patch.initd "$pkgdir"/etc/init.d/htc-leo-bt-patch
-	ln -sf /etc/init.d/htc-leo-bt-patch "$pkgdir"/etc/runlevels/default/htc-leo-bt-patch
+	# Bluetooth: the driver is a module, so the chip starts after the disk is mounted
+	# and the kernel finds its patch RAM file (brcm/BCM4329B1.hcd, installed by
+	# tools/htc-leo-bt-install.sh, never in this package)
+	install -Dm644 "$srcdir"/modules-load-htc-leo-bt.conf "$pkgdir"/etc/modules-load.d/htc-leo-bt.conf
 }
 
 sha512sums="SKIP"

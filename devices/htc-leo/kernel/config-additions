@@ -76,3 +76,11 @@ CONFIG_HTCLEO_MICROP_SENSORS=m
 # SMD AT channel of the modem (patches 0091, 0092); module, loaded by hand
 CONFIG_HTCLEO_SMD_TTY=m
 CONFIG_PM_DEBUG=y
+
+# Bluetooth driver for the BCM4329 as modules (hci_uart.ko, btbcm.ko). Built in,
+# it probed at about 2.5 s, before the root file system exists, and could not
+# find the patch RAM file brcm/BCM4329B1.hcd. As a module it is loaded by udev
+# (module alias of the serdev device) once the disk is mounted, so the file is found.
+# The Bluetooth core (CONFIG_BT) stays built in. CONFIG_BT_BCM follows by itself
+# (it is selected by the Broadcom protocol option, so it becomes a module too).
+CONFIG_BT_HCIUART=m
