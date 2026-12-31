@@ -2,7 +2,7 @@
 maintainer="XerlB <xerlb@users.noreply.github.com>"
 pkgname=cheip-device-htc-leo
 pkgver=0.1
-pkgrel=10
+pkgrel=11
 pkgdesc="Cheip OS: HTC HD2 (htc-leo) device settings"
 url="https://github.com/cheipstudio-cmyk/cheip-os"
 arch="noarch"
@@ -10,7 +10,7 @@ license="GPL-3.0-or-later"
 depends="cheip-shell postmarketos-ui-cheip openssh-server linux-firmware-brcm"
 install="$pkgname.post-install"
 options="!check"
-source="shell.env ssh-usb.conf sysctl-htc-leo.conf prefs.default modprobe-htc-leo.conf htc-leo-wifi-reload.initd htc-leo-bt-patch.initd"
+source="shell.env ssh-usb.conf sysctl-htc-leo.conf prefs.default modprobe-htc-leo.conf htc-leo-wifi-reload.initd htc-leo-bt-patch.initd htc-leo-clock htc-leo-clock.initd"
 
 package() {
 	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
@@ -28,6 +28,12 @@ package() {
 	# Bluetooth: the chip needs its patch RAM file once the disk is mounted
 	install -Dm755 "$srcdir"/htc-leo-bt-patch.initd "$pkgdir"/etc/init.d/htc-leo-bt-patch
 	ln -sf /etc/init.d/htc-leo-bt-patch "$pkgdir"/etc/runlevels/default/htc-leo-bt-patch
+	# No clock chip for Linux: the date is kept in a file (see POWER.md section 5).
+	# Boot runlevel, so the time is back before the network and the shell start
+	install -Dm755 "$srcdir"/htc-leo-clock "$pkgdir"/usr/libexec/cheip/htc-leo-clock
+	install -Dm755 "$srcdir"/htc-leo-clock.initd "$pkgdir"/etc/init.d/htc-leo-clock
+	mkdir -p "$pkgdir"/etc/runlevels/boot
+	ln -sf /etc/init.d/htc-leo-clock "$pkgdir"/etc/runlevels/boot/htc-leo-clock
 }
 
 sha512sums="SKIP"

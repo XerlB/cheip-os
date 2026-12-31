@@ -4,6 +4,8 @@ rc-update add sshd default >/dev/null 2>&1 || true
 # Wi-Fi: load the driver once more when its first start at boot failed
 rc-update add htc-leo-wifi-reload default >/dev/null 2>&1 || true
 rc-update add htc-leo-bt-patch default >/dev/null 2>&1 || true
+# the date has no clock chip behind it: restore the saved one early
+rc-update add htc-leo-clock boot >/dev/null 2>&1 || true
 # No over-the-air updates while the port is being brought up: the UI package
 # adds the Cheip repository, and its newer shell would replace the one built
 # for this phone

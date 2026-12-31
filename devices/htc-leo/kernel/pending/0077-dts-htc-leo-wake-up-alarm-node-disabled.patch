@@ -1,0 +1,30 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: htc-leo: wake-up alarm node (disabled)
+
+The DG timer match register and its interrupt for the wake-up alarm driver
+of the previous patch. status = disabled: nothing changes until it is
+switched to okay on purpose.
+---
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -112,6 +112,20 @@
+ 		reg = <0xac10011c 0x4>;
+ 	};
+ 
++	/*
++	 * Wake-up alarm for suspend-to-idle: the match register of the DG timer
++	 * (CSR + 0x10), interrupt 8 (INT_DEBUG_TIMER_EXP). Switched off: change
++	 * to "okay" to try it (devices/htc-leo/POWER.md).
++	 */
++	wakealarm@ac100010 {
++		compatible = "qcom,qsd8250-wakealarm";
++		reg = <0xac100010 0x10>;
++		interrupt-parent = <&intc>;
++		interrupts = <8>;
++		clock-frequency = <4800000>;
++		status = "disabled";
++	};
++
+ 	reserved-memory {
+ 		#address-cells = <1>;
+ 		#size-cells = <1>;
