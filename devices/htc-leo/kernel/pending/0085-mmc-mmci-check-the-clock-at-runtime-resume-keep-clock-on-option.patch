@@ -1,0 +1,76 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] mmc: mmci: retry a failed clock enable at runtime resume, htc,keep-clock-on
+
+mmci_runtime_resume() ignored the result of clk_prepare_enable(). On the
+QSD8250 the clock is switched by the modem (proc_comm, can fail) and the host
+is runtime-suspended 50 ms after every request, so a failed or glitched
+enable means registers written to a block without clock and the next command
+times out (-110), on the SD card that holds the root file system. Retry up
+to 3 times and print a warning; still return 0 (an error would make the
+runtime PM core refuse every later resume).
+
+New boolean property htc,keep-clock-on: pm_runtime_forbid() at the end of
+probe, same effect as writing on to power/control. System suspend still
+stops the clock (pm_runtime_force_suspend).
+
+Build-checked only (W=1, no warning). Not tried on the phone.
+---
+--- a/drivers/mmc/host/mmci.c
++++ b/drivers/mmc/host/mmci.c
+@@ -2515,6 +2515,14 @@
+ 	if (ret)
+ 		goto clk_disable;
+ 
++	/*
++	 * Board option for the HTC HD2, whose root file system is on this
++	 * card: never runtime-suspend the host (same as writing "on" to
++	 * power/control). System suspend still stops the clock.
++	 */
++	if (of_property_read_bool(np, "htc,keep-clock-on"))
++		pm_runtime_forbid(&dev->dev);
++
+ 	pm_runtime_put(&dev->dev);
+ 	return 0;
+ 
+@@ -2609,7 +2617,24 @@
+ 
+ 	if (mmc) {
+ 		struct mmci_host *host = mmc_priv(mmc);
+-		clk_prepare_enable(host->clk);
++		int ret, tries = 3;
++
++		/*
++		 * On the QSD8250 the card clock is switched by the modem
++		 * (proc_comm), which can answer with an error. The result was
++		 * not looked at: the registers were then written to a block
++		 * whose clock is off and the next command timed out (-110).
++		 * Try again, and say it. Do not return an error: the runtime PM
++		 * core would then refuse every later resume of this device.
++		 */
++		do {
++			ret = clk_prepare_enable(host->clk);
++			if (!ret)
++				break;
++			dev_warn(dev, "runtime resume: clock enable failed (%d), %d tries left\n",
++				 ret, tries - 1);
++			udelay(100);
++		} while (--tries);
+ 		mmci_restore(host);
+ 		pinctrl_select_default_state(dev);
+ 	}
+--- a/Documentation/devicetree/bindings/mmc/arm,pl18x.yaml
++++ b/Documentation/devicetree/bindings/mmc/arm,pl18x.yaml
+@@ -167,6 +167,13 @@
+     description:
+       The GPIO matching the CKIN pin.
+ 
++  htc,keep-clock-on:
++    type: boolean
++    description:
++      Never runtime-suspend this controller (its clock stays on). Board
++      option of the HTC HD2, where the clock is switched by the modem and
++      the root file system is on the card.
++
+ dependencies:
+   st,cmd-gpios: [ "st,use-ckin" ]
+   st,ck-gpios: [ "st,use-ckin" ]

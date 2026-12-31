@@ -1,0 +1,35 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] irqchip: msm-vic: enable the interrupts that are not in irq-mapping
+
+msm_irq_to_smsm() returned -ENOENT for an interrupt without an entry in
+"irq-mapping", and msm_irq_unmask() then returned before writing
+VIC_INT_ENSET: such an interrupt (the MDP 19, the GPU 20, the ADM 21...) was
+never enabled in the controller. The Android kernel used 0 ("no SMSM bit")
+for them, and every caller already handles 0 (mask: clear the idle-disable
+bit, unmask: set it, set_wake: -EINVAL). Return 0.
+
+No interrupt that is used today changes: all of them have an entry.
+Alternative to patch 0082 (one line of device tree for INT_MDP only).
+
+Build-checked only (W=1, no warning). Not tried on the phone.
+---
+--- a/drivers/irqchip/irq-msm-vic.c
++++ b/drivers/irqchip/irq-msm-vic.c
+@@ -53,7 +53,16 @@
+ 			return vic_data.irq_map[i].smsm;
+ 		}
+ 
+-	return -ENOENT;
++	/*
++	 * Not in "irq-mapping": an interrupt that has no SMSM wake-up bit and
++	 * cannot wake the phone (the MDP, the GPU...). It must still be
++	 * switched on in the VIC: 0 is what the Android kernel used for it
++	 * (msm_irq_to_smsm[] was zero for every interrupt not listed), and the
++	 * callers already handle 0. Returning -ENOENT here made
++	 * msm_irq_unmask() return before it wrote VIC_INT_ENSET, so such an
++	 * interrupt could never be delivered.
++	 */
++	return 0;
+ }
+ 
+ static inline void msm_irq_write_all_regs(void __iomem *base, unsigned int val)

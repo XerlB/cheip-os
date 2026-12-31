@@ -17,6 +17,7 @@
   must NOT install the udev rule for ModemManager
   (`../../pkg/udev/90-htc-leo-modem.rules.not-installed`).
 
+<<<<<<< HEAD
 - `0076-soc-qcom-add-a-wake-up-alarm-for-suspend-to-idle.patch` and
   `0077-dts-htc-leo-wake-up-alarm-node-disabled.patch`: a wake-up alarm for
   suspend-to-idle (the match register of the DG timer, interrupt 8, marked as a
@@ -28,6 +29,17 @@
   tree with 0010 to 0092; not tried on the phone. Needs 0070 to 0072 for the
   node's neighbourhood. First test is outside suspend, see
   `../../POWER.md` section 8, step 6.
+=======
+- `0082` to `0086` (study of 31 December, see `../../DISPLAY-STORAGE.md`):
+  `0082` (device tree) and `0083` (driver) are two alternative fixes for the
+  MDP interrupt that the VIC never enables (use one); `0084` is the
+  htcleo-mdp3 diagnostics and timer fallback (needs 0080); `0085` and `0086`
+  are the SD host clock retry and the `htc,keep-clock-on` option (0086 only
+  if the sysfs test `power/control = on` helped). All apply on the full
+  APKBUILD chain with `git apply` and compile (W=1, gcc 15); none was tried
+  on the phone. `../../tools/htc-leo-dtb-add-mdp-irq.sh` makes the 0082
+  change on a copy of a dtb for a test without a new kernel.
+>>>>>>> agent/mdp-sd
 
 Rename a patch written here to the next free number, move it to `../` and add
 it to the APKBUILD sources only after it has been tried on the phone, one
