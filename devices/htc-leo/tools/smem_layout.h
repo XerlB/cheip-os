@@ -11,6 +11,7 @@
  *     n = 0  "SMD" doorbell  (modem reads the channels again)
  *     n = 5  "SMSM" doorbell (modem reads the state words again)
  *     n = 6  proc_comm doorbell (already used by the kernel)
+ *     n = 8  audio DSP doorbell (smd.c of the old kernels, CONFIG_QDSP6 on QSD8x50: notify_dsp_smd)
  */
 #ifndef SMEM_LAYOUT_H
 #define SMEM_LAYOUT_H
@@ -143,6 +144,8 @@ struct smd_half_channel {
 
 #define SMD_TYPE_MASK		0x0ff
 #define SMD_TYPE_APPS_MODEM	0x000
+#define SMD_TYPE_APPS_DSP	0x001	/* the "DSP_*" channels, doorbell 8 (CSR + 0x400 + 8 * 4) */
+#define SMD_TYPE_MODEM_DSP	0x002
 #define SMD_KIND_MASK		0xf00
 #define SMD_KIND_STREAM		0x100
 #define SMD_KIND_PACKET		0x200

@@ -11,7 +11,7 @@ podman run --rm --security-opt label=disable -v "$here":/src:ro -v "$out":/out d
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends gcc-arm-linux-gnueabihf libc6-dev-armhf-cross >/dev/null
   cd /src
-  for t in smemdump smdat smdd smdtty-filter rpcprobe freezewatch; do
+  for t in smemdump smdat smdd smdtty-filter rpcprobe freezewatch dalprobe; do
     [ -f $t.c ] || continue
     arm-linux-gnueabihf-gcc -Os -Wall -Wextra -static -pthread -I. -o /out/$t $t.c
     arm-linux-gnueabihf-strip /out/$t
