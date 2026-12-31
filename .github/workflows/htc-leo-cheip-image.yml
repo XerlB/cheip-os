@@ -33,7 +33,7 @@ on:
         type: string
         default: ""
   push:
-    branches: [port/htc-leo]
+    branches: [port/htc-leo, test/htc-leo-image13]
     tags: ["htc-leo-v*"]
     paths:
       - ".github/workflows/htc-leo-cheip-image.yml"
@@ -112,12 +112,14 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
           ASKED: ${{ inputs.variant }}
         run: |
           # by hand: what was asked (release when empty); a tag: the release
           # image only; a push to the port branch: both
           if [ "$EVENT" = workflow_dispatch ]; then V="${ASKED:-release}"
           elif [ "$REF_TYPE" = tag ]; then V=release
+          elif [ "$REF_NAME" != port/htc-leo ]; then V=devel   # a test branch: the image to work on the phone with
           else V=both
           fi
           case "$V" in

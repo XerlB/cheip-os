@@ -336,7 +336,7 @@ that is not on a charger (the flash and the radio share the battery).
   reader for T1. Compile-checked on the PC with `gcc -Wall -Wextra`; the ARM
   build is the usual static cross build (command in the file header). Not
   run.
-- `devices/htc-leo/kernel/pending/0100-dts-htc-leo-camera-description-variant.patch`:
+- `devices/htc-leo/kernel/pending/0101-dts-htc-leo-camera-description-variant.patch`:
   a new device tree `qcom-qsd8250-htc-leo-cam.dts` that includes the normal one
   and adds the sensor node (I2C 0x10, reset 144, clock, pins, parallel
   endpoint) and the VFE node (registers, interrupt 57), **all disabled**, plus
