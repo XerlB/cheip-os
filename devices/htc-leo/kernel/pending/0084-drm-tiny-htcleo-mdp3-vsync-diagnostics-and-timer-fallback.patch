@@ -1,0 +1,435 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] drm: tiny: htcleo-mdp3: vsync diagnostics, storm guard, frame-rate timer fallback
+
+Follow-up of 0080, for the vsync interrupt that never arrived:
+- INTR_STATUS is cleared before the interrupt is requested (the UEFI leaves
+  0x0001c000 there).
+- debugfs irqstat (handler runs, not ours, last status, enable/status now)
+  and probe: polls INTR_STATUS (no interrupt) to see whether bit 15 (frame
+  start) and bit 14 (DMA_P done) pulse once per frame (interval ~16.7 ms), follow
+  a level (interval ~0) or never come.
+- module parameter vsync_bit (15 default, 14 = DMA_P done, which the Android
+  driver also flipped from) and frame_us.
+- storm guard: more than 400 vsync interrupts in a second switch the bit off.
+- when the interrupt does not come (60 ms watchdog) or storms, an hrtimer at
+  the frame rate takes its place: DRM gets vblank events and page flips are
+  paced at about 60 per second instead of one flip per 60 ms watchdog. The
+  timer is not locked to the real scan-out (tearing is possible).
+- the measure work (mode 1) prints the counters instead of polling with sleeps.
+
+Needs 0080. Build-checked only (W=1, no warning). Not tried on the phone.
+---
+--- a/drivers/gpu/drm/tiny/htcleo-mdp3.c
++++ b/drivers/gpu/drm/tiny/htcleo-mdp3.c
+@@ -39,11 +39,16 @@
+ #include <linux/aperture.h>
+ #include <linux/clk.h>
+ #include <linux/debugfs.h>
++#include <linux/hrtimer.h>
+ #include <linux/delay.h>
+ #include <linux/dma-mapping.h>
+ #include <linux/interrupt.h>
++#include <linux/irq.h>
+ #include <linux/io.h>
++#include <linux/ktime.h>
++#include <linux/log2.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/of_reserved_mem.h>
+ #include <linux/platform_device.h>
+@@ -90,8 +95,15 @@
+ #define MDP_LCDC_HSYNC_SKEW		0xe0030
+ #define MDP_LCDC_CTL_POLARITY		0xe0038
+ 
+-/* MDP_INTR_*: bit 15 is the LCDC frame start (the vsync) */
++/*
++ * MDP_INTR_*: bit 15 is the LCDC frame start (the vsync), bit 14 is "DMA_P
++ * done" (the end of the fetch of one frame, it also comes once per frame in
++ * LCDC mode: the Android driver flipped from it), bit 16 is the LCDC
++ * underflow (marc1706/hd2_kernel mdp_hw.h, MDP 3.1 section).
++ */
++#define MDP_DMA_P_DONE			BIT(14)
+ #define MDP_LCDC_FRAME_START		BIT(15)
++#define MDP_LCDC_UNDERFLOW		BIT(16)
+ 
+ /* MDP_DMA_P_CONFIG fields (mdp_hw.h, MDP 3.1 variant) */
+ #define DMA_OUT_SEL_MASK		(3 << 19)
+@@ -118,6 +130,14 @@
+ module_param(rgb565, bool, 0444);
+ MODULE_PARM_DESC(rgb565, "mode 2: also offer RGB565 scan-out (stops the LCDC for 20 ms when the format changes). Default off: XRGB8888 like the UEFI");
+ 
++static int vsync_bit = 15;
++module_param(vsync_bit, int, 0444);
++MODULE_PARM_DESC(vsync_bit, "which MDP_INTR bit is the vsync: 15 = LCDC frame start (default), 14 = DMA_P done");
++
++static int frame_us;
++module_param(frame_us, int, 0444);
++MODULE_PARM_DESC(frame_us, "frame length in microseconds for the timer used when the interrupt does not work (0 = compute it from the LCDC registers and a 24.576 MHz pixel clock)");
++
+ static int latch_frames = 1;
+ module_param(latch_frames, int, 0444);
+ MODULE_PARM_DESC(latch_frames, "mode 2: frames to wait after writing a new buffer address before telling user space the old buffer is free (default 1)");
+@@ -153,6 +173,21 @@
+ 	struct drm_pending_vblank_event *event;
+ 	struct delayed_work watchdog;
+ 	struct delayed_work measure;	/* mode 1: frames in one second */
++
++	u32 vsync_mask;			/* the MDP_INTR bit used as vsync */
++	bool vblank_enabled;		/* DRM wants vblank events */
++	atomic_t irq_calls;		/* times the handler ran */
++	atomic_t irq_none;		/* ... and found nothing of ours */
++	u32 last_status;		/* INTR_STATUS seen by the last run */
++	unsigned long storm_end;	/* end of the 1 s window below */
++	int storm_count;		/* vsync interrupts in this window */
++
++	/* no working interrupt: a timer at the frame rate takes its place */
++	struct hrtimer tick;
++	ktime_t tick_period;
++	bool tick_on;
++
++	struct mutex probe_lock;	/* debugfs "probe" */
+ };
+ 
+ #define to_mdp(d) container_of(d, struct htcleo_mdp, drm)
+@@ -226,6 +261,91 @@
+ }
+ DEFINE_SHOW_ATTRIBUTE(frames);
+ 
++static void mdp_intr_set(struct htcleo_mdp *m, u32 bit, bool on);
++
++static int irqstat_show(struct seq_file *s, void *unused)
++{
++	struct htcleo_mdp *m = s->private;
++
++	seq_printf(s, "irq                    %d\n", m->irq);
++	seq_printf(s, "vsync mask             0x%08x (bit %d)\n", m->vsync_mask, vsync_bit);
++	seq_printf(s, "handler runs           %d\n", atomic_read(&m->irq_calls));
++	seq_printf(s, "  of which not ours    %d\n", atomic_read(&m->irq_none));
++	seq_printf(s, "vsync interrupts       %d\n", atomic_read(&m->frames));
++	seq_printf(s, "last INTR_STATUS       0x%08x\n", m->last_status);
++	seq_printf(s, "INTR_ENABLE now        0x%08x\n", mdp_rd(m, MDP_INTR_ENABLE));
++	seq_printf(s, "INTR_STATUS now        0x%08x\n", mdp_rd(m, MDP_INTR_STATUS));
++	seq_printf(s, "interrupt gave up      %s\n", m->no_irq ? "yes (timer in use)" : "no");
++	return 0;
++}
++DEFINE_SHOW_ATTRIBUTE(irqstat);
++
++/*
++ * Reading "probe" measures, by polling INTR_STATUS (no interrupt involved),
++ * how the frame-start and DMA_P-done bits behave: after a clear, how long
++ * until the bit is set again, ten times in a row. Pulse once per frame:
++ * about 16.7 ms between sets. Always set at once: the bit follows a level.
++ * Never set: nothing happens in the MDP. The vsync interrupt is switched
++ * off while this runs. The only writes are INTR_CLEAR on bits 14 and 15.
++ */
++static int probe_one_bit(struct htcleo_mdp *m, struct seq_file *s, u32 bit)
++{
++	u64 t_prev, t_now, tmin = U64_MAX, tmax = 0, sum = 0;
++	int i, n = 0, timeouts = 0;
++
++	mdp_wr(m, MDP_INTR_CLEAR, bit);
++	t_prev = ktime_get_ns();
++	for (i = 0; i < 11; i++) {
++		u64 t0 = ktime_get_ns();
++
++		while (!(mdp_rd(m, MDP_INTR_STATUS) & bit)) {
++			if (ktime_get_ns() - t0 > 60 * NSEC_PER_MSEC)
++				break;
++			cpu_relax();
++		}
++		t_now = ktime_get_ns();
++		if (!(mdp_rd(m, MDP_INTR_STATUS) & bit)) {
++			timeouts++;
++			continue;
++		}
++		mdp_wr(m, MDP_INTR_CLEAR, bit);
++		if (i) {	/* the first one only synchronises */
++			u64 d = t_now - t_prev;
++
++			tmin = min(tmin, d);
++			tmax = max(tmax, d);
++			sum += d;
++			n++;
++		}
++		t_prev = t_now;
++	}
++	if (n)
++		seq_printf(s, "bit %2d: %d sets, interval min %llu avg %llu max %llu us, timeouts %d\n",
++			   ilog2(bit), n, tmin / 1000, sum / n / 1000, tmax / 1000, timeouts);
++	else
++		seq_printf(s, "bit %2d: never set again after a clear (60 ms waits), timeouts %d\n",
++			   ilog2(bit), timeouts);
++	return n;
++}
++
++static int probe_show(struct seq_file *s, void *unused)
++{
++	struct htcleo_mdp *m = s->private;
++	u32 saved;
++
++	mutex_lock(&m->probe_lock);
++	saved = mdp_rd(m, MDP_INTR_ENABLE);
++	mdp_intr_set(m, MDP_LCDC_FRAME_START | MDP_DMA_P_DONE, false);
++	seq_printf(s, "INTR_STATUS before     0x%08x\n", mdp_rd(m, MDP_INTR_STATUS));
++	probe_one_bit(m, s, MDP_LCDC_FRAME_START);
++	probe_one_bit(m, s, MDP_DMA_P_DONE);
++	seq_printf(s, "INTR_STATUS after      0x%08x\n", mdp_rd(m, MDP_INTR_STATUS));
++	mdp_wr(m, MDP_INTR_ENABLE, saved);
++	mutex_unlock(&m->probe_lock);
++	return 0;
++}
++DEFINE_SHOW_ATTRIBUTE(probe);
++
+ /*
+  * Turn the LCDC timing registers into a DRM mode. All numbers are in pixel
+  * clocks and come from the registers, so the mode is exactly what the panel
+@@ -325,31 +445,90 @@
+ 	}
+ }
+ 
++/*
++ * One frame has started (interrupt) or one frame time has gone by (timer).
++ * Called in hard interrupt context.
++ */
++static void mdp_frame_event(struct htcleo_mdp *m)
++{
++	atomic_inc(&m->frames);
++	if (mode != 2)
++		return;
++	spin_lock(&m->lock);
++	if (m->have_pending) {
++		if (!m->written) {
++			mdp_apply_pending(m);	/* right after frame start */
++			if (latch_frames <= 0)
++				mdp_finish_flip(m);
++		} else if (--m->latch_left <= 0) {
++			mdp_finish_flip(m);
++		}
++	}
++	spin_unlock(&m->lock);
++	drm_crtc_handle_vblank(&m->pipe.crtc);
++}
++
++/* Frame-rate timer, used when the interrupt does not come (or storms). */
++static enum hrtimer_restart mdp_tick(struct hrtimer *t)
++{
++	struct htcleo_mdp *m = container_of(t, struct htcleo_mdp, tick);
++
++	if (!READ_ONCE(m->tick_on))
++		return HRTIMER_NORESTART;
++	mdp_frame_event(m);
++	hrtimer_forward_now(t, m->tick_period);
++	return HRTIMER_RESTART;
++}
++
++static void mdp_tick_start(struct htcleo_mdp *m)
++{
++	WRITE_ONCE(m->tick_on, true);
++	hrtimer_start(&m->tick, m->tick_period, HRTIMER_MODE_REL);
++}
++
++static void mdp_tick_stop(struct htcleo_mdp *m)
++{
++	/* not hrtimer_cancel(): the callback takes locks the caller may hold */
++	WRITE_ONCE(m->tick_on, false);
++	hrtimer_try_to_cancel(&m->tick);
++}
++
++/*
++ * The interrupt line is not trusted: if it storms (a bit that follows a
++ * level instead of pulsing once per frame), switch it off and fall back on
++ * the timer. 60 per second are expected, the limit is far above.
++ */
++#define MDP_STORM_LIMIT		400
++
+ static irqreturn_t mdp_irq(int irq, void *data)
+ {
+ 	struct htcleo_mdp *m = data;
+-	u32 status = mdp_rd(m, MDP_INTR_STATUS) & mdp_rd(m, MDP_INTR_ENABLE);
++	u32 status = mdp_rd(m, MDP_INTR_STATUS);
++
++	atomic_inc(&m->irq_calls);
++	m->last_status = status;
++	status &= mdp_rd(m, MDP_INTR_ENABLE);
+ 
+-	if (!status)
++	if (!status) {
++		atomic_inc(&m->irq_none);
+ 		return IRQ_NONE;
++	}
+ 	mdp_wr(m, MDP_INTR_CLEAR, status);
+ 
+-	if (status & MDP_LCDC_FRAME_START) {
+-		atomic_inc(&m->frames);
+-		if (mode == 2) {
+-			spin_lock(&m->lock);
+-			if (m->have_pending) {
+-				if (!m->written) {
+-					mdp_apply_pending(m);	/* right after frame start */
+-					if (latch_frames <= 0)
+-						mdp_finish_flip(m);
+-				} else if (--m->latch_left <= 0) {
+-					mdp_finish_flip(m);
+-				}
+-			}
+-			spin_unlock(&m->lock);
+-			drm_crtc_handle_vblank(&m->pipe.crtc);
++	if (status & m->vsync_mask) {
++		if (time_after(jiffies, m->storm_end)) {
++			m->storm_end = jiffies + HZ;
++			m->storm_count = 0;
++		}
++		if (++m->storm_count > MDP_STORM_LIMIT) {
++			mdp_intr_set(m, m->vsync_mask, false);
++			m->no_irq = true;
++			dev_warn_once(m->dev, "vsync interrupt storm: switched off, using a timer\n");
++			if (mode == 2 && m->vblank_enabled)
++				mdp_tick_start(m);
++			return IRQ_HANDLED;
+ 		}
++		mdp_frame_event(m);
+ 	}
+ 	return IRQ_HANDLED;
+ }
+@@ -362,8 +541,10 @@
+ 
+ 	spin_lock_irqsave(&m->lock, flags);
+ 	if (m->have_pending) {
+-		dev_warn_once(m->dev, "no frame-start interrupt: flipping by timer (check irq 19 and mode 1)\n");
++		dev_warn_once(m->dev, "no vsync interrupt: using a timer at the frame rate (see debugfs irqstat and probe)\n");
+ 		m->no_irq = true;
++		if (m->vblank_enabled)
++			mdp_tick_start(m);
+ 		if (!m->written)
+ 			mdp_apply_pending(m);
+ 		mdp_finish_flip(m);
+@@ -376,8 +557,10 @@
+ {
+ 	struct htcleo_mdp *m = container_of(w, struct htcleo_mdp, measure.work);
+ 
+-	dev_info(m->dev, "frame-start interrupts in the first second: %d (60 expected)\n",
+-		 atomic_read(&m->frames));
++	dev_info(m->dev, "vsync interrupts in the first second: %d (about 60 expected); handler runs %d, not ours %d, INTR_STATUS 0x%08x, INTR_ENABLE 0x%08x\n",
++		 atomic_read(&m->frames), atomic_read(&m->irq_calls),
++		 atomic_read(&m->irq_none), mdp_rd(m, MDP_INTR_STATUS),
++		 mdp_rd(m, MDP_INTR_ENABLE));
+ }
+ 
+ /* ------------------------------------------------------------------ */
+@@ -475,11 +658,11 @@
+ 	m->pending_stride = state->fb->pitches[0];
+ 	m->have_pending = true;
+ 	m->written = false;
+-	direct = m->no_irq || !ref;
++	direct = !ref;		/* with no interrupt the timer paces the flips */
+ 	m->event = ev;
+ 	m->vblank_ref = ref;
+ 	if (direct) {
+-		/* no interrupt to wait for: write now, finish now */
++		/* no vblank reference (first commit): write now, finish now */
+ 		mdp_apply_pending(m);
+ 		mdp_finish_flip(m);
+ 	}
+@@ -491,13 +674,23 @@
+ 
+ static int mdp_pipe_enable_vblank(struct drm_simple_display_pipe *pipe)
+ {
+-	mdp_intr_set(pipe_to_mdp(pipe), MDP_LCDC_FRAME_START, true);
++	struct htcleo_mdp *m = pipe_to_mdp(pipe);
++
++	m->vblank_enabled = true;
++	if (m->no_irq)
++		mdp_tick_start(m);
++	else
++		mdp_intr_set(m, m->vsync_mask, true);
+ 	return 0;
+ }
+ 
+ static void mdp_pipe_disable_vblank(struct drm_simple_display_pipe *pipe)
+ {
+-	mdp_intr_set(pipe_to_mdp(pipe), MDP_LCDC_FRAME_START, false);
++	struct htcleo_mdp *m = pipe_to_mdp(pipe);
++
++	m->vblank_enabled = false;
++	mdp_tick_stop(m);
++	mdp_intr_set(m, m->vsync_mask, false);
+ }
+ 
+ static const struct drm_simple_display_pipe_funcs mdp_pipe_funcs = {
+@@ -627,6 +820,8 @@
+ 
+ 	if (mode < 0 || mode > 2)
+ 		return dev_err_probe(dev, -EINVAL, "mode must be 0, 1 or 2\n");
++	if (vsync_bit != 14 && vsync_bit != 15)
++		return dev_err_probe(dev, -EINVAL, "vsync_bit must be 14 or 15\n");
+ 
+ 	regs = devm_platform_ioremap_resource(pdev, 0);
+ 	if (IS_ERR(regs))
+@@ -647,6 +842,9 @@
+ 	spin_lock_init(&m->intr_lock);
+ 	INIT_DELAYED_WORK(&m->watchdog, mdp_watchdog);
+ 	INIT_DELAYED_WORK(&m->measure, mdp_measure);
++	mutex_init(&m->probe_lock);
++	hrtimer_setup(&m->tick, mdp_tick, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
++	m->vsync_mask = BIT(vsync_bit);
+ 	platform_set_drvdata(pdev, m);
+ 
+ 	/*
+@@ -665,6 +863,8 @@
+ 	m->debugfs = debugfs_create_dir(DRIVER_NAME, NULL);
+ 	debugfs_create_file("regs", 0444, m->debugfs, m, &regs_fops);
+ 	debugfs_create_file("frames", 0444, m->debugfs, m, &frames_fops);
++	debugfs_create_file("irqstat", 0444, m->debugfs, m, &irqstat_fops);
++	debugfs_create_file("probe", 0444, m->debugfs, m, &probe_fops);
+ 
+ 	m->orig_cfg = m->cur_cfg = mdp_rd(m, MDP_DMA_P_CONFIG);
+ 	m->orig_size = mdp_rd(m, MDP_DMA_P_SIZE);
+@@ -684,6 +884,14 @@
+ 	dev_info(dev, "panel mode from the registers: " DRM_MODE_FMT "\n",
+ 		 DRM_MODE_ARG(&m->mode));
+ 
++	/* frame length for the fallback timer: htotal x vtotal pixel clocks */
++	if (frame_us > 0)
++		m->tick_period = ns_to_ktime((u64)frame_us * NSEC_PER_USEC);
++	else
++		m->tick_period = ns_to_ktime(div_u64((u64)m->mode.htotal * m->mode.vtotal *
++						     1000000ULL, m->mode.clock));
++	dev_info(dev, "fallback timer period %llu us\n", ktime_to_us(m->tick_period));
++
+ 	if (mode == 0)
+ 		return 0;
+ 
+@@ -692,12 +900,23 @@
+ 		ret = m->irq;
+ 		goto err;
+ 	}
++	/*
++	 * The UEFI leaves old bits in INTR_STATUS (0x0001c000 seen: DMA_P done,
++	 * frame start, underflow). Clear them first, so that the first
++	 * interrupt is a new one. The MDP line is a level, active high, in the
++	 * VIC (the default of the msm-vic driver; the Android driver asked for
++	 * no other type either).
++	 */
++	mdp_wr(m, MDP_INTR_CLEAR, mdp_rd(m, MDP_INTR_STATUS));
+ 	ret = devm_request_irq(dev, m->irq, mdp_irq, 0, DRIVER_NAME, m);
+ 	if (ret)
+ 		goto err;
++	dev_info(dev, "irq %d, trigger type 0x%x, vsync bit %d, INTR_STATUS now 0x%08x\n",
++		 m->irq, irq_get_trigger_type(m->irq), vsync_bit,
++		 mdp_rd(m, MDP_INTR_STATUS));
+ 
+ 	if (mode == 1) {
+-		mdp_intr_set(m, MDP_LCDC_FRAME_START, true);
++		mdp_intr_set(m, m->vsync_mask, true);
+ 		schedule_delayed_work(&m->measure, HZ);
+ 		return 0;
+ 	}
+@@ -743,6 +962,7 @@
+ 	}
+ 	cancel_delayed_work_sync(&m->watchdog);
+ 	cancel_delayed_work_sync(&m->measure);
++	hrtimer_cancel(&m->tick);
+ 	if (mode >= 1)
+ 		mdp_wr(m, MDP_INTR_ENABLE, m->orig_intr_enable);
+ 	debugfs_remove_recursive(m->debugfs);

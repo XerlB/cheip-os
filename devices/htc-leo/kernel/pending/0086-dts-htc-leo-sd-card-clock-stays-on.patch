@@ -1,0 +1,20 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: htc-leo: keep the SD card host clock on
+
+Sets htc,keep-clock-on (patch 0085) on sdcc2, the host of the card that
+holds the root file system. Apply only if the sysfs test (power/control = on
+on a0400000.mmc) removed the -110 errors.
+
+Build-checked only (dtb builds). Not tried on the phone.
+---
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -332,6 +332,8 @@
+ 	non-removable;
+ 	/* the root file system is on this card: do not cut its power in suspend */
+ 	keep-power-in-suspend;
++	/* ... and do not gate its clock through the modem between two requests */
++	htc,keep-clock-on;
+ 
+ 	clocks = <&qsd8250_clk 1>, <&qsd8250_clk 2>;
+ 

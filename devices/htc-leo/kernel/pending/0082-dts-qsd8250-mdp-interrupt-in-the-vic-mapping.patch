@@ -1,0 +1,27 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: qsd8250: put INT_MDP (19) in the VIC irq-mapping
+
+The msm-vic driver only switches on (VIC_INT_ENSET) the interrupts that are
+listed in "irq-mapping": msm_irq_unmask() returns early for an interrupt
+that has no entry (msm_irq_to_smsm() gives -ENOENT). INT_MDP (19) was not
+listed, so the vsync interrupt of the display engine could never reach the
+CPU, whatever the MDP registers said (mode 1 of htcleo-mdp3: 0 interrupts in
+5 s). Every interrupt that works today (SDC 24-27, I2C 34, USB 58, UARTDM 44
+45, SIRC 9, timer 7) has an entry.
+
+SMSM_FAKE_IRQ is the same value as for the timer: no SMSM wake-up bit.
+Alternative to patch 0083 (which fixes it in the driver for every unlisted
+interrupt); either one is enough, both together are harmless.
+
+Build-checked only (dtb builds). Not tried on the phone.
+---
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250.dtsi
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250.dtsi
+@@ -112,6 +112,7 @@
+     		17 1   /* INT_MDDI_EXT -> SMSM 1 */
+     		16 2   /* INT_MDDI_PRI -> SMSM 2 */
+     		18 3   /* INT_MDDI_CLIENT -> SMSM 3 */
++    		19 SMSM_FAKE_IRQ /* INT_MDP: no SMSM bit, but it must be unmasked in the VIC */
+     		15 4   /* INT_USB_OTG -> SMSM 4 */
+     		34 5   /* INT_PWB_I2C -> SMSM 5 */
+     		24 6   /* INT_SDC1_0 -> SMSM 6 */
