@@ -250,6 +250,9 @@ available, so a cold start outdoors can take several minutes.
 
 ## 3. Camera
 
+A fuller study (clocks, supplies, VFE, options, first tests) is in
+[`CAMERA.md`](CAMERA.md); this section is the short first reading.
+
 Verified in the sources:
 
 - Sensor Samsung S5K3E2FX, 5 MP, I2C address 0x10 (`0x20 >> 1`) on the same

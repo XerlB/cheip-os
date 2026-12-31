@@ -19,6 +19,7 @@
 
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
 - `0076-soc-qcom-add-a-wake-up-alarm-for-suspend-to-idle.patch` and
   `0077-dts-htc-leo-wake-up-alarm-node-disabled.patch`: a wake-up alarm for
   suspend-to-idle (the match register of the DG timer, interrupt 8, marked as a
@@ -51,6 +52,16 @@
   `../../GPU.md` (steps 5 to 7) before enabling anything. No firmware file
   goes into git.
 >>>>>>> agent/gpu
+=======
+- `0100-dts-htc-leo-camera-description-variant.patch`: new device tree
+  `qcom-qsd8250-htc-leo-cam.dts` (includes the normal one) describing the
+  camera: S5K3E2FX sensor node (I2C 0x10, reset GPIO 144, 24 MHz clock, parallel
+  bus pins GPIO 0..15) and the VFE node (0xa0f00000, interrupt 57), all
+  disabled, no driver exists. Adds clock numbers 40 and 41 to the clock list
+  of that variant only. Applies after the APKBUILD's device tree patches and
+  compiles with `cpp` + `dtc`; not booted. See `../../CAMERA.md`. Not in the
+  APKBUILD.
+>>>>>>> agent/camera
 
 Rename a patch written here to the next free number, move it to `../` and add
 it to the APKBUILD sources only after it has been tried on the phone, one
