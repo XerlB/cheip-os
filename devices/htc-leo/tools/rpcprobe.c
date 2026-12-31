@@ -10,13 +10,31 @@
  * followed by `size` bytes. Control frames carry a control message (cmd and
  * up to four words). Data frames carry an ONC RPC message (big-endian).
  *
- * Steps, each one asked for on the command line, none by default:
- *   rpcprobe -t SEC            listen only: print every frame, write nothing
- *   rpcprobe -t SEC -H         answer the modem's HELLO with our own HELLO
- *   rpcprobe -t SEC -N PROG VERS   (handshake done earlier) call directly,
- *   rpcprobe -t SEC -H -n PROG VERS   or after our HELLO, call the NULL procedure (proc 0)
- *                              of one announced server and print the reply
- * (PROG and VERS in hex.) Nothing else is ever sent: no other procedure.
+ * SAFETY (read ../FREEZE.md first). The phone froze after the first NULL call
+ * of the first version. Reading the Android kernel's smd_rpcrouter.c showed why
+ * that frame was not a valid one: a DATA frame carries a 4-byte "pacmark"
+ * (length | message id << 16 | first << 30 | last << 31) in front of the ONC RPC
+ * message and the header size counts it. The first version sent the RPC message
+ * without it, so the modem read the transaction id as a pacmark. This version
+ * adds the pacmark (and strips it from replies). That is believed, from the
+ * source, and not tested on the phone.
+ *
+ * Nothing is written to the modem unless --send is on the command line:
+ *   rpcprobe --dry-frame PROG VERS  print the frame that would be sent, touch
+ *                              nothing (no /dev/mem, works on a PC)
+ *   rpcprobe -t SEC            listen only. If the channel is free this still
+ *                              opens it (the handshake writes our own half);
+ *                              --attach-only refuses to open: it only attaches
+ *                              to a channel that is already OPENED
+ *   rpcprobe -t SEC -H [--send]    answer the modem's HELLO with ours
+ *   rpcprobe -t SEC -N PROG VERS [--send]   (handshake done earlier) call
+ *   rpcprobe -t SEC -H -n PROG VERS [--send]  or after our HELLO, call the NULL
+ *                              procedure (proc 0) of one announced server
+ * (PROG and VERS in hex.) Without --send the HELLO and the call are only
+ * printed ("WOULD SEND"). Nothing else is ever sent: no other procedure.
+ * Before and after every write the clocks are printed (monotonic, realtime,
+ * boottime) and stdout is flushed, so the last line on the PC tells where it
+ * stopped. Run freezewatch next to it (../FREEZE.md).
  *
  * Build (static ARM): arm-linux-gnueabihf-gcc -Os -static -o rpcprobe rpcprobe.c
  */
@@ -59,6 +77,22 @@ static double now(void)
 	return t.tv_sec + t.tv_nsec / 1e9;
 }
 
+static double t0;
+static int do_send;
+
+static void stamp(const char *what)
+{
+	struct timespec m, r, b;
+
+	clock_gettime(CLOCK_MONOTONIC, &m);
+	clock_gettime(CLOCK_REALTIME, &r);
+	clock_gettime(CLOCK_BOOTTIME, &b);
+	printf("[%6.2f] CLOCK %s: mono=%ld.%03ld real=%ld.%03ld boot=%ld.%03ld\n", now() - t0, what,
+	       (long)m.tv_sec, m.tv_nsec / 1000000, (long)r.tv_sec, r.tv_nsec / 1000000,
+	       (long)b.tv_sec, b.tv_nsec / 1000000);
+	fflush(stdout);
+}
+
 static void hex(const char *tag, const uint8_t *p, size_t n)
 {
 	size_t i;
@@ -78,27 +112,50 @@ static int nservers;
 static struct chan ch;
 static uint8_t rbuf[8 * MAXFRAME];
 static size_t rlen;
-static double t0;
 
-static void send_frame(uint32_t type, uint32_t src_cid, uint32_t dst_pid, uint32_t dst_cid,
-		       const uint8_t *body, uint32_t n)
+/* a DATA frame body is [pacmark][ONC RPC message]; control frames have no pacmark */
+static uint32_t pacmark(uint32_t len, uint32_t mid)
 {
-	uint8_t f[HDR + MAXFRAME];
+	return (len & 0xffff) | ((mid & 0xff) << 16) | (1u << 30) | (1u << 31);	/* one fragment: first and last */
+}
+
+static size_t build_frame(uint8_t *f, uint32_t type, uint32_t src_cid, uint32_t dst_pid, uint32_t dst_cid,
+			  const uint8_t *body, uint32_t n)
+{
+	uint32_t extra = type == CMD_DATA ? 4 : 0;
 
 	put_le(f + 0, 1);		/* router version */
 	put_le(f + 4, type);
 	put_le(f + 8, 1);		/* src_pid: apps */
 	put_le(f + 12, src_cid);
 	put_le(f + 16, 0);		/* confirm_rx */
-	put_le(f + 20, n);
+	put_le(f + 20, n + extra);	/* size counts the pacmark */
 	put_le(f + 24, dst_pid);
 	put_le(f + 28, dst_cid);
-	memcpy(f + HDR, body, n);
-	printf("[%6.2f] SEND type=%s(%u) src_cid=%08x dst=%u/%08x size=%u\n", now() - t0,
-	       cmdname(type), type, src_cid, dst_pid, dst_cid, n);
-	hex("body", body, n);
-	for (int k = 0; k < 200 && ch_write(&ch, f, HDR + n) < 0; k++)
+	if (extra)
+		put_le(f + HDR, pacmark(n, 1));
+	memcpy(f + HDR + extra, body, n);
+	return HDR + extra + n;
+}
+
+static void send_frame(uint32_t type, uint32_t src_cid, uint32_t dst_pid, uint32_t dst_cid,
+		       const uint8_t *body, uint32_t n)
+{
+	uint8_t f[HDR + 4 + MAXFRAME];
+	size_t total = build_frame(f, type, src_cid, dst_pid, dst_cid, body, n);
+
+	printf("[%6.2f] %s type=%s(%u) src_cid=%08x dst=%u/%08x size=%u (frame %zu bytes)\n", now() - t0,
+	       do_send ? "SEND" : "WOULD SEND (no --send)", cmdname(type), type, src_cid, dst_pid, dst_cid,
+	       (unsigned)le(f + 20), total);
+	hex("frame", f, total);
+	if (!do_send) {
+		fflush(stdout);
+		return;
+	}
+	stamp("before write");
+	for (int k = 0; k < 200 && ch_write(&ch, f, total) < 0; k++)
 		usleep(5000);
+	stamp("after write");
 }
 
 static uint32_t want_prog, want_vers, xid = 0x5a5a0001, client_cid = 0x00000040;
@@ -119,11 +176,12 @@ static void frame(const uint8_t *h, const uint8_t *b, uint32_t n)
 		printf("      NEW_SERVER prog=%08x vers=%08x at %u/%u\n", s.prog, s.vers, s.pid, s.cid);
 		if (nservers < 64)
 			servers[nservers++] = s;
-	} else if (type == CMD_DATA && n >= 12 && be(b + 4) == 1) {
-		printf("      RPC REPLY xid=%08x reply_stat=%u\n", be(b), be(b + 8));
-		if (be(b) == xid)
+	} else if (type == CMD_DATA && n >= 16 && (le(b) & 0xffff) + 4 == n && be(b + 8) == 1) {
+		/* [pacmark][xid][type = reply][reply_stat]... (the RPC part is big endian) */
+		printf("      RPC REPLY xid=%08x reply_stat=%u (pacmark %08x)\n", be(b + 4), be(b + 12), le(b));
+		if (be(b + 4) == xid)
 			got_reply = 1;
-		hex("rpc", b, n);
+		hex("rpc", b + 4, n - 4);
 	} else {
 		hex("body", b, n);
 	}
@@ -158,13 +216,36 @@ static void pump(int ms)
 	}
 }
 
+static void build_null_call(uint8_t *rpc, uint32_t prog, uint32_t vers)
+{
+	memset(rpc, 0, 40);
+	put_be(rpc, xid);
+	put_be(rpc + 4, 0);	/* call */
+	put_be(rpc + 8, 2);	/* rpc version */
+	put_be(rpc + 12, prog);
+	put_be(rpc + 16, vers);
+	put_be(rpc + 20, 0);	/* procedure 0: NULL; credentials and verifier: flavor 0, length 0 */
+}
+
 int main(int argc, char **argv)
 {
-	int secs = 10, hello = 0, i;
+	int secs = 10, hello = 0, i, attach_only = 0;
+
+	setvbuf(stdout, NULL, _IOLBF, 0);
 
 	for (i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-t") && i + 1 < argc) secs = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-H")) hello = 1;
+		else if (!strcmp(argv[i], "--send")) do_send = 1;
+		else if (!strcmp(argv[i], "--attach-only")) attach_only = 1;
+		else if (!strcmp(argv[i], "--dry-frame") && i + 2 < argc) {
+			uint8_t rpc[40], f[HDR + 4 + 40];
+			uint32_t prog = strtoul(argv[i + 1], 0, 16), vers = strtoul(argv[i + 2], 0, 16);
+
+			build_null_call(rpc, prog, vers);
+			hex("frame that would be sent to 0/1 (nothing is sent):", f, build_frame(f, CMD_DATA, client_cid, 0, 1, rpc, sizeof rpc));
+			return 0;
+		}
 		else if (!strcmp(argv[i], "-N") && i + 2 < argc) {	/* handshake already done by an earlier run */
 			want_prog = strtoul(argv[++i], 0, 16);
 			want_vers = strtoul(argv[++i], 0, 16);
@@ -176,7 +257,7 @@ int main(int argc, char **argv)
 			want_vers = strtoul(argv[++i], 0, 16);
 			do_null = 1;
 		} else {
-			fprintf(stderr, "usage: %s [-t SEC] [-H] [-n PROG VERS]\n", argv[0]);
+			fprintf(stderr, "usage: %s [-t SEC] [--attach-only] [-H] [-n PROG VERS | -N PROG VERS] [--send] | --dry-frame PROG VERS\n", argv[0]);
 			return 2;
 		}
 	}
@@ -196,6 +277,10 @@ int main(int argc, char **argv)
 		}
 		printf("RPCCALL cid %u ctype %#x fifo %u: apps=%s modem=%s\n", ch.cid, ch.ctype, ch.fifo,
 		       sname(ch.snd->state), sname(ch.rcv->state));
+		if (attach_only && ch.snd->state != SMD_SS_OPENED) {
+			fprintf(stderr, "--attach-only: the channel is not OPENED by an earlier run, nothing written\n");
+			return 1;
+		}
 		if (smd_open(&ch, 3000, &why, &attached)) {
 			fprintf(stderr, "cannot use the channel: %s\n", why);
 			return 1;
@@ -204,7 +289,9 @@ int main(int argc, char **argv)
 		       sname(ch.snd->state), sname(ch.rcv->state));
 	}
 	t0 = now();
-	printf("%s\n", hello ? "will send HELLO" : "listening only, writing nothing");
+	printf("%s\n", !do_send ? "no --send: nothing will be written to the channel" :
+	       hello ? "will send HELLO" : "listening only, writing nothing");
+	stamp("start");
 	while (now() - t0 < secs) {
 		pump(100);
 		/* our HELLO goes out after the modem's, or after 5 s of silence (said on the log) */
@@ -220,23 +307,21 @@ int main(int argc, char **argv)
 		if (do_null && sent_hello && !did_null) {
 			for (i = 0; i < nservers; i++) {
 				if (servers[i].prog == want_prog && servers[i].vers == want_vers) {
-					uint8_t rpc[40] = { 0 };
+					uint8_t rpc[40];
 
-					put_be(rpc, xid);
-					put_be(rpc + 4, 0);	/* call */
-					put_be(rpc + 8, 2);	/* rpc version */
-					put_be(rpc + 12, want_prog);
-					put_be(rpc + 16, want_vers);
-					put_be(rpc + 20, 0);	/* procedure 0: NULL */
+					build_null_call(rpc, want_prog, want_vers);
 					send_frame(CMD_DATA, client_cid, servers[i].pid, servers[i].cid, rpc, sizeof(rpc));
 					did_null = 1;
 					break;
 				}
 			}
 		}
-		if (got_reply)
+		if (got_reply || (did_null && !do_send))
 			break;
+		if (did_null && now() - t0 > 1 && (int)(now() - t0) != (int)(now() - t0 - 0.1))
+			stamp("waiting for the reply");
 	}
+	stamp("end");
 	printf("done: %d servers announced, null call %s\n", nservers,
 	       !do_null ? "not asked" : got_reply ? "answered" : did_null ? "NOT answered" : "not sent (server not announced)");
 	return 0;

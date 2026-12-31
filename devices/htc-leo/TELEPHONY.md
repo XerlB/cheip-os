@@ -627,3 +627,4 @@ Tested by hand with `htcleo_smd_tty` and `smdtty-filter`, read-only queries only
 - Answers: `AT`, `ATI`, `AT+CGMI`, `AT+CGMM`, `AT+CGMR`, `AT+CSQ` (99,99), `AT+CREG?` (0,0), `AT+CPIN?` (SIM not inserted), `AT+COPS?` (2), `AT+CGATT?` (0). No SIM was present.
 - A few minutes with the channel open: no CPU use, no extra interrupts.
 - **Warning:** on the first run, the phone froze (ping answered, sshd did not) right after `AT+CFUN?`. It did not repeat on the second boot, where `AT+CFUN?` was not sent. Do not send `AT+CFUN?` until it is understood.
+  The analysis of the three freezes and a safe test protocol are in `FREEZE.md`; the AT filter now holds `AT+CFUN...` back.

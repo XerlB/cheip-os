@@ -25,6 +25,12 @@ static int is_safe(const char *cmd)
 		return 0;
 	for (size_t i = 0; i <= n; i++)
 		u[i] = toupper((unsigned char)cmd[i]);
+	/* HELD BACK: on 29 Dec the phone froze (ping answered, ssh dead) right after
+	 * AT+CFUN?, and the seven-query run of 23 Dec that froze it also contained it.
+	 * The cause is not known (../FREEZE.md): it needs --unsafe / --raw, with
+	 * the safety steps of that note done first. */
+	if (!strncmp(u, "AT+CFUN", 7))
+		return 0;
 	for (size_t i = 0; i < sizeof fixed / sizeof fixed[0]; i++)
 		if (!strcmp(u, fixed[i]))
 			return 1;
