@@ -331,3 +331,43 @@ Not known and worth finding out first (all in ladder steps 1 to 3): how long
 after boot the earlier freezes happened; whether the SD card stalls with no
 modem activity at all; whether any restart command works at all when the modem
 is silent.
+
+## 10. Results on the phone (31 Dec, image 12, kernel 7.1.6)
+
+Steps 1, 3, 5, 6, 7 passed with no alarm (idle 5 min, `--smem --speed`, ten
+read-only AT queries, RPC HELLO and server list, `--dry-frame`). DAL attach on
+the modem side (ADIE, ACDB) and on the audio DSP (`DAL_AQ_AUD`) answered
+status 0 with no alarm.
+
+**Step 8 (`AT+CFUN?` alone, own boot, 123 s after boot, 60+ s of clean
+heartbeat before) reproduced the freeze.** What the record shows, in order:
+
+1. +0 s: marker, then the query. No answer ever reached the terminal.
+2. +3 s: `msm proc_comm: modem did not answer (modem not ready) after 2000 ms:
+   app cmd=0 status=3, modem cmd=0 status=0. Giving up; new calls fail for 10 s`
+   and `qsd8250-pcom-clk: Failed to enable clock ID 16`. Clock 16 is one of the
+   two SD card clocks (16 and 67, the runtime-PM cycle of patch 0073). The
+   modem's proc_comm word, which read `00000001` all along, reads `00000000`
+   from then on.
+3. From then on: heartbeat `late=0ms` (the kernel is alive, ping answers),
+   `io` 98 %, `psi_io full` 97 to 98 %, `blk=` (tasks in D state) climbing
+   1, 10, 13, 19, 23, 31 and not recovering after 2 minutes. sshd gives no
+   banner (it needs the disk). The PC watcher shows `BANNER NO` while `PING`
+   answers.
+
+So H4 is true (`AT+CFUN?` makes the modem stop serving proc_comm) and H1
+and H2 are chained exactly as guessed: the root file system is on the SD card,
+the card's clock is switched by a proc_comm call at each runtime-PM resume,
+and that call is never answered. This is also the most likely cause of the
+sporadic `mmc1: error -110`. It is the same signature as the two freezes of
+29 Dec.
+
+Fix to try (not yet done): keep the SD host and its two clocks on for good, so
+no proc_comm call is needed while the card is in use, for example
+`echo on > /sys/bus/amba/devices/a0400000.mmc/power/control` at boot, or in
+the kernel `pm_runtime_forbid` / a clock left enabled in the host probe. Then
+repeat step 8 on its own boot: if the heartbeat stays clean and only the AT
+answer is missing, the chain is cut.
+
+Log of this run: not kept in git (it holds nothing secret, but it is 4 MB of
+heartbeats); the lines above are the whole story.
