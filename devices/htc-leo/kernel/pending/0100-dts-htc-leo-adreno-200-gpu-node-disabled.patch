@@ -1,0 +1,87 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: qsd8250, htc-leo: Adreno 200 GPU node (disabled)
+
+PENDING, NOT IN THE APKBUILD. The node of the 3D engine ("yamato", a2xx) for
+the mainline msm driver, written like the i.MX53 one (compatible
+"amd,imageon-200.0", registers and interrupt names "kgsl_3d0_*"):
+
+- registers 0xa0000000 + 0x20000 and interrupt 20 (INT_GRAPHICS), both from
+  the HTC Android board file (board-htcleo.c, kgsl_3d0_resources);
+- clocks "core_clk" = clock regime 56 (GRP), "mem_iface_clk" = clock regime 55
+  (IMEM), added at the end of qcom,clk-ids (indexes 11 and 12), regime numbers
+  from the HD2 clock table (clock-wince.c of the Android kernel).
+
+The node is status = "disabled" in both files. Do not enable it before the
+GPU power rail is switched on and both clocks run when the driver probes:
+msm writes a GPU register during probe (a2xx_gpummu_map, page table flush).
+See devices/htc-leo/GPU.md.
+
+Compile-checked only: the device tree builds with dtc (cpp + dtc, same
+warnings as before). Not tried on the phone. Adding the two regimes to
+qcom,clk-ids is the only part that changes the running system: the clock
+framework may call the disable op on clocks that nobody uses, at the end of
+boot.
+---
+diff --git a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+index 67c02a6..d7fa6f5 100644
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -243,7 +243,7 @@
+ 
+ 	&qsd8250_clk {
+ 		status = "okay";
+-    	qcom,clk-ids = <9 67 16 36 37 52 78 80 53 66 17>; // 0 1 2 3 4 5 6 7 8 9=SDC1 card 10=SDC1 bus
++    	qcom,clk-ids = <9 67 16 36 37 52 78 80 53 66 17 55 56>; // 0 1 2 3 4 5 6 7 8 9=SDC1 card 10=SDC1 bus 11=IMEM 12=GRP (GPU)
+ 		/* 9 is the MDP (display) clock: the i2c driver also takes it, never let it be switched off */
+ 		qcom,critical-clk-ids = <9>;
+ 	};
+@@ -258,6 +258,17 @@
+ 		clocks = <&qsd8250_clk 0>;
+ 	};
+ 
++	/*
++	 * Adreno 200, NOT enabled (see GPU.md). Clock regimes 56 (GRP, the 3D
++	 * core) and 55 (IMEM, the memory interface of the GPU), from the HD2 UEFI
++	 * clock table and the Android HD2 clock-wince.c. Before status = "okay":
++	 * the GPU power rail must be on (modem call PCOM_CLK_REGIME_SEC_RAIL_*, no
++	 * driver yet) and both clocks already running when msm.ko probes.
++	 */
++	&gpu {
++		clocks = <&qsd8250_clk 12>, <&qsd8250_clk 11>;
++	};
++
+ 	&i2c0 {
+ 		status = "okay";
+ 		clocks = <&qsd8250_clk 0>;
+diff --git a/arch/arm/boot/dts/qcom/qcom-qsd8250.dtsi b/arch/arm/boot/dts/qcom/qcom-qsd8250.dtsi
+index ae083f5..c147e30 100644
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250.dtsi
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250.dtsi
+@@ -232,6 +232,27 @@
+ 			interrupts = <19>; /* INT_MDP */
+ 		};
+ 
++		/*
++		 * Adreno 200 ("yamato", a2xx) 3D engine. Registers 0xa0000000..0xa001ffff
++		 * and INT_GRAPHICS = 20 as in the HTC Android board file; the compatible
++		 * and the names are the ones of the i.MX53 node (mainline msm/adreno a2xx).
++		 * Disabled on purpose: the msm driver already writes a GPU register
++		 * while it probes (page table flush), so the GPU clocks and power rail
++		 * must be on before this node is enabled; the rail has no driver yet and
++		 * a register access with the rail off may hang the bus.
++		 * See devices/htc-leo/GPU.md.
++		 */
++		gpu: gpu@a0000000 {
++			status = "disabled";
++			compatible = "amd,imageon-200.0", "amd,imageon";
++			reg = <0xa0000000 0x00020000>;
++			reg-names = "kgsl_3d0_reg_memory";
++			interrupt-parent = <&intc>;
++			interrupts = <20>; /* INT_GRAPHICS */
++			interrupt-names = "kgsl_3d0_irq";
++			clock-names = "core_clk", "mem_iface_clk";
++		};
++
+ 		vibrator: vibrator {
+ 			status = "disabled";
+ 			compatible = "gpio-vibrator";

@@ -18,6 +18,7 @@
   (`../../pkg/udev/90-htc-leo-modem.rules.not-installed`).
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 - `0076-soc-qcom-add-a-wake-up-alarm-for-suspend-to-idle.patch` and
   `0077-dts-htc-leo-wake-up-alarm-node-disabled.patch`: a wake-up alarm for
   suspend-to-idle (the match register of the DG timer, interrupt 8, marked as a
@@ -40,6 +41,16 @@
   on the phone. `../../tools/htc-leo-dtb-add-mdp-irq.sh` makes the 0082
   change on a copy of a dtb for a test without a new kernel.
 >>>>>>> agent/mdp-sd
+=======
+- `0100-dts-htc-leo-adreno-200-gpu-node-disabled.patch`: the device-tree node
+  of the Adreno 200 (registers `0xa0000000`, interrupt 20) with the two GPU
+  clock ids (55 IMEM, 56 GRP) added to `qcom,clk-ids`. The node stays
+  `disabled`: the msm driver writes a GPU register while probing, so the power
+  rail (no driver yet) and the clocks must be on first. Compile-checked with
+  dtc and `git apply --check` on the image-9 tree, not tried on the phone. Read
+  `../../GPU.md` (steps 5 to 7) before enabling anything. No firmware file
+  goes into git.
+>>>>>>> agent/gpu
 
 Rename a patch written here to the next free number, move it to `../` and add
 it to the APKBUILD sources only after it has been tried on the phone, one
