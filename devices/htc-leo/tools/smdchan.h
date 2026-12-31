@@ -147,11 +147,19 @@ struct chan {
 	volatile uint8_t *sdat, *rdat;
 	unsigned fifo;			/* bytes per direction, power of two */
 	unsigned cid, ctype;
+	unsigned bell;			/* apps -> remote doorbell number: 0 modem (SMD), 8 audio DSP */
 	int is_open;
 };
 
-/* returns NULL when found, else a message */
-static const char *smd_find(struct chan *c, const char *name)
+/*
+ * returns NULL when found, else a message.
+ * type: SMD_TYPE_APPS_MODEM (the default of smd_find) or SMD_TYPE_APPS_DSP (the "DSP_*"
+ * channels of the audio DSP, doorbell 8). Several channels can share a name with a different
+ * type (DAL00 exists for the modem and for the DSP). force_stream: the DAL channels are
+ * streams although neither the modem nor the DSP say so in the table (smd.c of the old
+ * kernels fixes it up by hand the same way).
+ */
+static const char *smd_find_type(struct chan *c, const char *name, unsigned type, int force_stream)
 {
 	volatile struct smem_shared *s = (volatile void *)smem;
 	unsigned sz, cs, fs;
@@ -167,7 +175,7 @@ static const char *smd_find(struct chan *c, const char *name)
 	int found = -1;
 	for (unsigned n = 0; n < 64 && (n + 1) * sizeof *tbl <= sz; n++)
 		if (tbl[n].ref_count && !strncmp((const char *)tbl[n].name, name, 20) &&
-		    (tbl[n].ctype & SMD_TYPE_MASK) == SMD_TYPE_APPS_MODEM) { found = n; break; }
+		    (tbl[n].ctype & SMD_TYPE_MASK) == type) { found = n; break; }
 	if (found < 0)
 		return "channel not in the table";
 	c->cid = tbl[found].cid;
@@ -176,8 +184,9 @@ static const char *smd_find(struct chan *c, const char *name)
 	volatile void *fp = item(fifo_base + c->cid, &fs);
 	if (!cp || !fp || cs < 40 || (fs & (fs - 1)))
 		return "channel memory not found or not the v2 layout";
-	if ((c->ctype & SMD_KIND_MASK) == SMD_KIND_PACKET)
+	if (!force_stream && (c->ctype & SMD_KIND_MASK) == SMD_KIND_PACKET)
 		return "this is a packet channel; only stream channels like DS are handled";
+	c->bell = type == SMD_TYPE_APPS_DSP ? 8 : 0;
 	c->snd = cp;
 	c->rcv = c->snd + 1;
 	c->fifo = fs / 2;
@@ -185,6 +194,11 @@ static const char *smd_find(struct chan *c, const char *name)
 	c->rdat = (volatile uint8_t *)fp + c->fifo;
 	c->is_open = 0;
 	return NULL;
+}
+
+static __attribute__((unused)) const char *smd_find(struct chan *c, const char *name)
+{
+	return smd_find_type(c, name, SMD_TYPE_APPS_MODEM, 0);
 }
 
 static unsigned mstate(struct chan *c) { BARRIER(); return c->rcv->state; }
@@ -197,7 +211,7 @@ static void ch_set_state(struct chan *c, unsigned n)
 	BARRIER();
 	c->snd->state = n;
 	c->snd->fSTATE = 1;
-	doorbell(0);
+	doorbell(c->bell);
 	tl("apps -> %s", sname(n));
 }
 
@@ -287,7 +301,7 @@ static int smd_open(struct chan *c, int wait_ms, const char **why, int *attached
  * Only writes our half. Measured on the HD2: the modem goes CLOSING and stays
  * there, so after this the channel is unusable until reboot. Only for --close.
  */
-static unsigned smd_close(struct chan *c, int wait_ms)
+static __attribute__((unused)) unsigned smd_close(struct chan *c, int wait_ms)
 {
 	if (c->snd->state != SMD_SS_CLOSED)
 		ch_set_state(c, SMD_SS_CLOSED);
@@ -312,7 +326,7 @@ static int ch_read(struct chan *c, uint8_t *buf, unsigned len)
 		BARRIER();
 		c->rcv->tail = (tail + n) & (c->fifo - 1);	/* our write pointer of the modem's half */
 		c->snd->fTAIL = 1;
-		doorbell(0);
+		doorbell(c->bell);
 	}
 	return n;
 }
@@ -328,7 +342,7 @@ static int ch_write(struct chan *c, const uint8_t *buf, unsigned len)
 	BARRIER();
 	c->snd->head = (head + len) & (c->fifo - 1);
 	c->snd->fHEAD = 1;
-	doorbell(0);
+	doorbell(c->bell);
 	return len;
 }
 
