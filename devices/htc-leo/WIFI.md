@@ -40,9 +40,10 @@ phone (kernel 7.1.6) or in the kernel sources of this port in December 2026;
    GPIO 152 through `/dev/mem` (edge bit cleared = status follows the line, the
    polarity bit chooses which level counts), but the whole path (interrupt
    -> `brcmfmac`) needs an image.
-3. Do **not** unload and reload `brcmfmac` on the running phone to test
-   (`rmmod brcmfmac_wcc brcmfmac` then `modprobe`): see "Reloading the
-   driver" below.
+3. **Update of 31 December:** 0010, 0011 and 0012 are in images 8 to 12 and
+   did **not** cure the boot failure. A reload after boot works. See "Why
+   the first start fails" for the ranked causes, patches 0013/0014 (in
+   `kernel/pending/`) and the phone experiments.
 
 ## What the chip is (checked)
 
@@ -177,29 +178,164 @@ wrong MMC device or switching modem clocks off froze the phone, so do not.)
 |---|---|
 | `HT Avail timeout` again with the file present | file not read (name, restart missing) or wrong `xtalfreq`; check `dmesg` for `Direct firmware load` lines |
 | `enable F2: err=-62` after 3 s, firmware and nvram verified | the nvram has no `macaddr=` line (re-run the installer: since 23 Dec it adds one), or the firmware stops for another reason: load the driver with `debug=0x90006` and a build that prints the firmware console (see below) |
-| `brcmf_bus_started: failed: -110`, `resumed on timeout`, no `wlan0`, host-wake line (GPIO 152) low | the lost level on the host-wake interrupt: needs the kernel patches 0010 + 0011 (without them: one boot or load out of two) |
+| `brcmf_bus_started: failed: -110`, `resumed on timeout`, no `wlan0` | before 0010 + 0011: the lost level on the host-wake interrupt (one load out of two). With them, still seen at every boot and not after a reload: see "Why the first start fails" |
 | Other `brcmfmac` errors, SDIO timeouts (`-110`) | bus, clock or power rather than the nvram; keep the whole `dmesg` |
 | Networks listed, connection always fails, an AP on channel 12 or 13 | the kernel is in the world regulatory domain (`iw reg get` says `country 00`: channels 12-13 are passive only). The kernel could not read `regulatory.db` at boot (`cfg80211: failed to load regulatory.db`, **checked**: it is built in and starts before the root file system). Run `sudo iw reg reload; sudo iw reg set FR` (or `--country FR` in the installer); not kept after a restart. A permanent fix is not written yet. |
 | Association works, then traffic stops after a while | lost host-wake interrupt (GPIO 152, patches 0010/0011 not applied or not working); look at `/proc/interrupts` for `brcmf_oob_intr` (before the fix its count equalled the headset jack's: both lines were reported together by the buggy status read) and `dmesg` for `brcmf_sdio_dpc` timeouts. A fallback without any GPIO interrupt: remove `interrupts`/`interrupt-names` from the `wifi@1` node and `sd_oobonly=1` from the nvram, then `brcmfmac` uses the SDIO in-band interrupt, which the MMC core polls (slower; **not tried**). |
 | Connects, very slow, CPU at 100 % | the MMC controller runs in PIO (no DMA) on this port; expected |
 | "Wrong password" with the right password | the shell turns every secrets error into that message; try `nmcli device wifi connect` over ssh to see the real one, and read `logread` and `dmesg` |
 
-## Reloading the driver (do not, on a running phone)
+## Reloading the driver
 
-`rmmod brcmfmac_wcc brcmfmac` then `modprobe brcmfmac` is how it was tested
-on 23 December, and it is a bad test bed: with the edge interrupt the first
-command after a reload times out one time out of two (the host-wake line is
-left low by the chip), and overlapping a reload with a probe still running
-(a second `insmod` while the first one fails) ended in a kernel oops in the
-firmware-loading worker, which kept the module stuck (`refcnt 1`) and left
-the chip not answering on SDIO (`probe ... failed with error -110`) until the
-next restart. One change, then a restart (the chip is reset by the GPIO 129
-power sequence only when the MMC host powers up).
+`rmmod brcmfmac_wcc brcmfmac` then `modprobe brcmfmac` after a failed boot
+works (wlan0, scan, WPA2, ping, measured on images 8 to 12) and is what the
+`htc-leo-wifi-reload` service does. Earlier, with the edge interrupt, it was
+a bad test bed: the first command timed out one time out of two, and
+overlapping a reload with a probe still running (a second `insmod` while the
+first one fails) ended in an oops in the firmware-loading worker, which left
+the module stuck (`refcnt 1`) and the chip silent until the next restart. So:
+one reload at a time, wait for the first probe to end. The chip is reset by
+the GPIO 129 sequence only when the MMC host powers up, not by a reload.
+
+## Why the first start fails (analysis of 31 December, nothing run on the phone)
+
+**State.** Images 8 to 12 carry 0010, 0011 and 0012 and still fail at every
+boot (3 boots of 3 measured on image 8): `brcmfmac` is loaded by udev about
+10 s after power-on, the firmware is downloaded, `enable F2` works, one
+`brcmf_sdio_isr` runs right after the interrupt is registered, nothing more
+comes after the first control frame, and 2.5 s later `brcmf_bus_started:
+failed: -110`. A reload after the failure works at once (wlan0, scan, WPA2,
+ping; the interrupt counter then moves). The `htc-leo-wifi-reload` service
+only does that reload (wlan0 shows up 60-70 s after boot).
+**The cause is not proven.** What follows is read from the sources and from
+earlier logs; the ranking is a judgement, not a measurement.
+
+### What was compared with the downstream HTC kernel (read in the sources)
+
+- Power: downstream `htcleo_wifi_power` (`board-htcleo-mmc.c`): pad config,
+  50 ms, RFTX rail, 100 ms, WL_REG_ON (GPIO 129) high, 100 ms. Ours already
+  has `mmc-pwrseq-simple` (`reset-gpios` 129, `post-power-on-delay-ms` 100,
+  `power-off-delay-us` 100000) and the rails always on. So the "pwrseq is
+  missing" idea does not apply here. The Android framework starts the card
+  detection about 1 s after power-on (ICS log: power 47.5 s, detect 48.6 s);
+  we are at about 10 s.
+- Pads: downstream CMD 8 mA pull-up, DAT 4 mA pull-up, CLK 8 mA no pull,
+  GPIO 152 input no pull. Ours had CMD at 4 mA (patch 0014 matches it).
+- 32 kHz clock: downstream does nothing for it, and our device tree has no
+  `lpo` clock (`brcmf_of_probe` takes it as optional).
+- Interrupt: downstream is a high level, as ours since 0011.
+
+### Ranking (judgement)
+
+| # | Hypothesis | Weight | For | Against |
+|---|---|---|---|---|
+| 1 | The control path stalls in `brcmfmac`: the work item waits for an interrupt that never comes (for example the clock-available interrupt of the `CLK_PENDING` path, or one lost host-wake event) | about 45 % | stock `brcmf_sdio_htclk()` goes to `CLK_PENDING` and the DPC calls `bus_sleep(false, true)`; `bus->poll` is hard coded off, so nothing ever retries; the last line in the bad boots is the control frame being sent | a reload works with the same code, so something differs at boot |
+| 2 | First run of a cold chip, or boot-time load and timing (the chip is slow right after the firmware starts; many services start together) | about 25 % | the reload only happens later, on a settled system; a pause experiment on Dec 23 changed the outcome | not measured |
+| 3 | Runtime PM / clock RPC through the modem (`mmci_runtime_suspend` switches the host clock off after 50 ms; `proc_comm` gave up with -110 on other occasions) | about 10 % | the host also logs a -110 resume error | not seen in the same boot as the failure |
+| 4 | Power and reset sequence | about 5 % | | chip enumerates, takes about 270 KB of firmware, F2 ready |
+| 5 | SIRC/VIC plumbing (side bug, see below) | about 5 % | real defect in `irq-msm-sirc.c` | a reload would not heal it |
+| 6 | 32 kHz LPO | about 3 % | | downstream has none |
+| 7 | nvram/firmware order | about 2 % | | the same files give a working start on reload |
+
+### What the patches do
+
+- **0013** (`kernel/pending/`): while a control frame is in flight, if no
+  wake-up comes within `ctl_poll_ms` (default 50 ms), the driver asks the
+  dongle for its status itself (queues the work item with the interrupt flag
+  set), prints once `no <what> after N ms (clkstate ..., oob irq enabled ...,
+  interrupts so far ...)`, and, if the answer then arrives, `control answer
+  found after N poll(s): the out-of-band interrupt did not come in time`.
+  `ht_pend` (default 0) stops the `CLK_PENDING` wait. This is both a fix
+  candidate for hypothesis 1 and a probe: the log tells which case it is.
+  Module parameters: `ctl_poll_ms=0 ht_pend=1` restores the stock behaviour
+  (A/B on the same image). Compiled for armv7 with the phone config, no
+  warning with `W=1`; **not run**.
+- **0014** (`kernel/pending/`): CMD pad 8 mA as downstream and
+  `post-power-on-delay-ms` 200. Neither is known to be the cause. `dtc`
+  compiles the three htc-leo dts. **Not run.**
+- `tools/htc-leo-wifi-diag.sh`: read-only snapshot (see the commands below).
+
+### Side findings (not patched)
+
+- `drivers/irqchip/irq-msm-sirc.c`, `sirc_irq_handler`: when the status is 0
+  it returns before `chained_irq_exit`, which would leave the VIC cascade
+  masked. Latent, probably not this bug. The summary interrupt type is never
+  programmed (one-cell device tree).
+- Reading CCCR 0xF0..0xF3 with `sdio_f0_readb` from a debug build froze the
+  phone twice (hardware reset after about 1 minute). Cause unknown; avoid.
+
+### Experiments on the phone, in order (the lead runs them)
+
+Risk: R0 reads only, R1 a reboot or a driver load, R2 a driver unload. None
+touches the radio, the SD card or the modem.
+
+1. **R0, after a failed boot and before any reload** (do not start the
+   reload service first; stop it from the boot sequence once if needed):
+   `sudo sh htc-leo-wifi-diag.sh > /tmp/diag-after-boot.txt`. It prints the
+   interrupt counters twice, the GPIO 128/129/146/152 state, the TLMM
+   registers (below), the runtime PM state of both MMC hosts and the module
+   parameters. Reading by hand: `devmem 0xa9000864` (line levels, bit 30 =
+   GPIO 152), `devmem 0xa9000904` (status), `devmem 0xa90008c4` (enable),
+   `devmem 0xa90008a4` (polarity), `devmem 0xa9000884` (edge); GPIO 129 is
+   bit 7 of the same registers (`devmem` needs `/dev/mem`; the registers
+   were read this way on 23 December).
+2. **R1, trace of the failing boot**: `/etc/modprobe.d/brcmfmac-debug.conf`
+   with `options brcmfmac debug=0x20116`, reboot, `dmesg > boot-trace.txt`
+   (mask: TRACE|INFO|CTL|INTR|SDIO). Remove the file afterwards. Expected
+   lines: (a) `CLKCTL: set PENDING` then a control-frame timeout and no
+   `rxctl` line: hypothesis 1, clock-pending deadlock. (b) `ctrl_frame
+   complete`, `rxctl` entered, `resumed on timeout`, and no further
+   `OOB intr triggered`: hypothesis 1, lost interrupt. (c) every command goes
+   out and the answer never comes: hypothesis 2 or 3.
+3. **R1, 0013 without a new image** (cheapest): boot with brcmfmac
+   blacklisted (a `blacklist brcmfmac` file in `/etc/modprobe.d/`, so the
+   first start happens in the same conditions as the failing boot as far as
+   possible, then load by hand right away, about 10 s after power-on; the
+   `htc-leo-wifi-reload` service must be stopped for this test): `sudo insmod /lib/modules/$(uname -r)/.../brcmutil.ko` if it
+   is not loaded, then `sudo insmod brcmfmac-0013.ko` (built out of tree for
+   the phone config, vermagic `7.1.6 preempt mod_unload modversions ARMv7
+   p2v8`; it carries 0012 too; a config mismatch only gives a refused load).
+   Expected: `no control answer after 50 ms ...` followed by `control
+   answer found after N poll(s)` (the interrupt was lost, 0013 heals it, go to
+   step 7), or a timeout even when polled (the chip is silent: hypotheses 2
+   or 3). The module file is outside git:
+   `work/wifi-cause/brcmfmac-0013.ko` (a vendor-free build of GPL code).
+4. **E1, boot-time contention**: blacklist `brcmfmac` at boot, load it by
+   hand at T+90 s (`sudo modprobe brcmfmac`). Works: the problem is boot
+   timing or load (hypothesis 2). Fails: cold-chip state or a defect that a
+   second try heals.
+5. **E2**: after a failed boot, reload right away at T+15 s, not later. If it
+   fails at T+15 s and works at T+90 s: time or load.
+6. **E3, runtime PM** (hypothesis 3): before loading the module,
+   `echo on | sudo tee /sys/bus/amba/devices/a0300000.mmc/power/control`.
+   If boot then works, keep the host awake in the driver (0090 turns an RPC
+   hang into a -110 line; look for `proc_comm` lines in `dmesg`).
+7. **A/B on the new image**: `options brcmfmac ctl_poll_ms=0 ht_pend=1`
+   (stock) against the default. The failure is proven fixed only when
+   10 cold boots in a row give `wlan0` without the reload service.
+
+### How to move the patches into the image and drop the service
+
+1. Move `0013-...patch` and `0014-...patch` from `kernel/pending/` to
+   `kernel/`, add them to `source=` and `sha512sums=` in `kernel/APKBUILD`
+   (sha512 of the files begins `aa0292719c0d1fd11565` for 0013 and
+   `49ba1967994f37bbcb7b` for 0014), raise `pkgrel`. If only 0013 is wanted,
+   leave 0014 out; they are independent.
+2. Build the image, run 10 cold boots (step 7), save the `dmesg` of the first.
+3. Only then remove `htc-leo-wifi-reload` (`pkg/htc-leo-wifi-reload.initd`)
+   from the package and the image. Keep it until then.
+
+If step 3 shows a silent chip (hypotheses 2 or 3), the plan B is in the
+driver or in the device tree: retry the firmware start once inside the
+kernel, or load the module later, or forbid runtime PM for the host. Not
+written.
 
 ## What is not known yet
 
-- Whether patches 0010 + 0011 make every boot bring `wlan0` up (the level
-  interrupt path is not booted yet) and whether traffic stays stable.
+- The real cause of the boot failure (0010 + 0011 + 0012 are booted and do
+  not fix it; see "Why the first start fails" and the experiments there) and
+  whether 0013 removes the need for the reload service. Whether traffic stays
+  stable over time.
 - Whether the community nvram gives a good association and range (TX power
   is set from its `pa0*`/`maxpwr` values). Nothing was associated: only a
   scan (`iw dev wlan0 scan`) was done, no network was joined.
