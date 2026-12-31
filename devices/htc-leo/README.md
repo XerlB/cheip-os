@@ -24,7 +24,7 @@ Tested on a phone in December 2026 (initramfs debug shell, telnet over USB).
 | Framebuffer / screen | works | the one the UEFI leaves on screen (simpledrm); the MDP keeps scanning it as long as clock 9 stays on (patch 0007) |
 | Vibrator | works | `gpio-vibrator`; the pin needs its pinctrl state (modem TLMM configuration), without it nothing vibrates |
 | Display driver (MDP) | **no driver** | not needed to show the framebuffer; a real one would give vsync, rotation and a real screen-off |
-| GPU (Adreno 200) | **no node** | `drm/msm` has an A200 entry, nothing wires it to this SoC |
+| GPU (Adreno 200) | **no node** | `drm/msm` has an A200 entry, nothing wires it to this SoC; study and step plan in `GPU.md`, pending node patch 0100 |
 | Touch | works | `htcleo-ts` driver (patch 0003), I2C 0x15, one and two fingers, scaled to 480x800 |
 | Wi-Fi (BCM4329) | works | scan checked, no connection tried; needs firmware and nvram files that are **not** in this repository (see below) |
 | Bluetooth (BCM4329) | **no node** | |
