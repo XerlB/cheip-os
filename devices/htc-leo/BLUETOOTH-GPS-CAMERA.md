@@ -33,6 +33,49 @@ Ranking by what can be done soon:
 - Do not use `btattach` on this phone (it left three processes stuck); the
   serdev path of the device tree is the one that works.
 
+### When the patch is loaded at boot (31 December 2026): written, not booted
+
+Problem: the Bluetooth driver was built into the kernel. It probed at about
+2.5 s, before the root file system exists, so the kernel did not find
+`/lib/firmware/brcm/BCM4329B1.hcd` (`BCM: firmware Patch file not found`).
+An OpenRC service (`htc-leo-bt-patch`) then powered the chip off for 15 s and
+on again, and the patch loaded at about 43 to 46 s.
+
+Fix: the driver is now a module (`CONFIG_BT_HCIUART=m`; `CONFIG_BT_BCM`
+follows, `CONFIG_BT` stays built in). It is not loaded until udev sees the
+`brcm,bcm4329-bt` device (the module has an alias for it, checked in
+`hci_bcm.c`; `serdev_device_uevent` sends a `MODALIAS`), which is after the
+disk is mounted. The chip stays unpowered until then (`bcm_open` powers it
+when the driver registers `hci0`, see `hci_serdev.c`). When the driver
+loads, `btbcm_initialize` finds the file and loads the patch in the same
+first start: no second power cycle, no wait, no service. The package also
+ships `/etc/modules-load.d/htc-leo-bt.conf` (`hci_uart`) so the module is
+loaded even if udev does not do it. The old service is removed.
+
+What this changes and what it does not:
+
+- No kernel code changed, so no new patch (0001 to 0092 still apply in order
+  on the pinned tree). Only the two config files and the package.
+- The driver code is unchanged, so the commands sent to the chip are the
+  same as before (the ones in `btbcm.c` and `hci_bcm.c`, for example
+  `0xfc79`, `0xfc2e`, the patch RAM records `0xfc4c` and launch `0xfc4e`).
+  Nothing new is sent; `0xfc14`, `0xfc16`, `0xfc17` appear nowhere in these
+  two files, and `btattach` is not used.
+- The patch still loads only if the file is on the phone before the module
+  loads. The file is not in any package: install it once with
+  `tools/htc-leo-bt-install.sh` (without `--cycle` a reboot is enough now; with
+  `--cycle` the chip is power cycled at once, as before).
+- Checked: the patch chain applies; `drivers/bluetooth` compiles for ARM with
+  the new config (gcc 15, W=1, no warning); `BT_HCIUART=m`, `BT_BCM=m`,
+  `BT_HCIUART_BCM=y` after `olddefconfig`. Not checked: the final
+  `hci_uart.ko` link and module load on the phone, the time at which hci0
+  is patched (expected a few seconds after udev starts, to be measured with
+  `dmesg | grep -i -e Bluetooth -e hci_uart`), a full image build.
+- Rejected: a kernel patch that retries the firmware (a power cycle with an
+  unknown safe delay would still be needed, because `bcm_setup` already reset
+  and talked to the chip); and keeping the service but starting it earlier
+  (the 15 s power-off would stay). With a module neither is needed.
+
 ### What the hardware is
 
 The BCM4329 combo chip: Wi-Fi on SDIO (`sdcc1`), Bluetooth on UART1DM. From
@@ -136,10 +179,9 @@ unchanged (same SHA-256 as the phone's).
    radio is silent (tested).
 2. **Patching twice** hung the chip in the 3.0 work; the cure was removing
    power for about 15 s. `bt-test.sh cycle` unbinds the driver, waits, binds.
-3. **When the firmware is read.** The Bluetooth code is built in and
-   probes at about 2 s, before the root file system: first boot has no firmware
-   (expected), then `bt-test.sh cycle` loads it. A module would remove this
-   (`CONFIG_BT_HCIUART=m`, kernel config change, not made).
+3. **When the firmware is read.** The Bluetooth code used to be built in and
+   probed at about 2 s, before the root file system. It is a module now (see
+   "When the patch is loaded at boot"); to be confirmed on a boot.
 4. **Device address.** Real one was in NAND. A patched 4329B1 may show a
    random one. Set later with `local-bd-address` in the device tree or
    `btmgmt`.
