@@ -6,10 +6,9 @@ unchanged since the first reading of the sources.
 
 Ranking by what can be done soon:
 
-1. **Bluetooth**: the chip answers HCI on the real driver path (tested live,
-   without reboot). Two kernel patches (0061, 0074) make the device tree
-   variant work; not booted yet. The radio needs a firmware file that only
-   the user can provide.
+1. **Bluetooth**: works (28 December 2026, image 10 and later): `hci0` at every
+   boot, scan, pairing with a phone. The radio needs a firmware file that is not
+   in git (see section 1). No audio profile or data yet.
 2. **Torch**: works, but see "Flash LED" below (it may be driving the wrong
    pin).
 3. **GPS**: needs the modem link (shared-memory SMD and RPC) that does not

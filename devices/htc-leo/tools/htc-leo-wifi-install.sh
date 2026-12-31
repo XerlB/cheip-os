@@ -19,19 +19,32 @@
 # console) and the driver says "enable F2: err=-62". The community text has no
 # MAC, so this script adds one (see --mac).
 #
-# What it writes on the phone: ONE text file, /lib/firmware/brcm/
-# brcmfmac4329-sdio.txt, through ssh + sudo (nothing else, no reboot).
+# What it writes: ONE text file, /lib/firmware/brcm/brcmfmac4329-sdio.txt
+# (nothing else, no reboot). Two ways to reach the phone:
+#
+#   - over USB with ssh + sudo: only the DEVEL image has a login (user cheip,
+#     known throwaway password "cheip", see README.md). The RELEASE image has
+#     no remote login at all.
+#   - --root DIR: with the microSD card in the PC, DIR is the card's second
+#     partition (the root file system, label pmOS_root) mounted on the PC. This
+#     is the way for a release image. No phone, no ssh; needs sudo on the PC to
+#     write into the mounted card.
+#
 # Roll back: delete that file (see WIFI.md).
 #
-# Examples (phone plugged in by USB, ssh password is "cheip"):
-#   htc-leo-wifi-install.sh --check                     # read only, writes nothing
+# Examples:
+#   htc-leo-wifi-install.sh --check                     # phone on USB, read only
 #   htc-leo-wifi-install.sh --iface enp0s20f0u4i2 --dry-run
-#   htc-leo-wifi-install.sh --iface enp0s20f0u4i2
+#   htc-leo-wifi-install.sh --iface enp0s20f0u4i2       # devel image over USB
+#   htc-leo-wifi-install.sh --root /mnt/hd2root          # card in the PC
 set -eu
 set -o pipefail
 
 HOST=172.16.42.1
 USER_NAME=cheip
+# sudo password on the phone: only the devel image has one (known, throwaway)
+SUDO_PASS=${HD2_SUDO_PASS:-cheip}
+ROOT=
 IFACE=
 SRC_MODE=leo
 NVRAM_FILE=
@@ -58,6 +71,7 @@ Options:
   --iface IF           use this network interface to reach the phone (needed when another
                        phone with the same address 172.16.42.1 may be plugged in)
   --host IP            phone address (default 172.16.42.1)
+  --root DIR           card in the PC: DIR is its root partition, mounted. No ssh.
   --nvram FILE         use your own nvram text file instead of the community one
   --leo-source FILE    use a local copy of board-htcleo-wifi-nvs.c instead of downloading it
   --mac auto|keep|AA:BB:..|random
@@ -75,6 +89,7 @@ Options:
                        (not kept after a reboot, see WIFI.md)
   --force              continue even if the SHA-256 of the community text differs
 Set SSH_OPTS to add ssh options (example: SSH_OPTS="-o PreferredAuthentications=password").
+Set HD2_SUDO_PASS if the sudo password of your devel image is not the default one.
 U
 }
 
@@ -84,6 +99,7 @@ while [ $# -gt 0 ]; do
 	--dry-run) DRY=1 ;;
 	--iface) IFACE=$2; shift ;;
 	--host) HOST=$2; shift ;;
+	--root) ROOT=$2; shift ;;
 	--nvram) SRC_MODE=file; NVRAM_FILE=$2; shift ;;
 	--from-leo-kernel) SRC_MODE=leo ;;
 	--leo-source) LEO_FILE=$2; shift ;;
@@ -96,6 +112,18 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
+
+case "$SUDO_PASS" in
+	*[!A-Za-z0-9._-]*|"") echo "HD2_SUDO_PASS: letters, digits and . _ - only" >&2; exit 2 ;;
+esac
+if [ -n "$ROOT" ]; then
+	[ -d "$ROOT" ] || { echo "--root: no such directory: $ROOT" >&2; exit 2; }
+	[ -z "$COUNTRY" ] || { echo "--country needs the running phone (not with --root)" >&2; exit 2; }
+	# the root partition of an HD2 Cheip OS image has our Wi-Fi service
+	[ -e "$ROOT/etc/init.d/htc-leo-wifi-reload" ] || {
+		echo "--root: $ROOT does not look like the root partition of the HD2 image" >&2
+		echo "(no /etc/init.d/htc-leo-wifi-reload). Nothing was changed." >&2; exit 2; }
+fi
 
 # only plain file names, nothing that could walk out of /lib/firmware/brcm
 case "$NAME" in
@@ -120,12 +148,13 @@ rsh() { ssh "${SSH_BASE[@]}" "$USER_NAME@$HOST" "$@"; }
 say() { printf '%s\n' "$*"; }
 
 # ---------------------------------------------------------------- the phone
+if [ -z "$ROOT" ]; then
 say "== route to $HOST (a second phone with the same address would show here)"
 ip route get "$HOST" 2>&1 | head -2 || true
 [ -z "$IFACE" ] && say "(no --iface given: if two phones are plugged in, give the interface of the HD2)"
 
 MODEL=$(rsh 'tr -d "\0" < /proc/device-tree/model; echo; uname -r' 2>/dev/null) || {
-	say "cannot reach the phone with ssh (cable? password is cheip)"; exit 1; }
+	say "cannot reach the phone with ssh (cable? a release image has no ssh: use --root with the card in the PC)"; exit 1; }
 DT_MODEL=$(printf '%s\n' "$MODEL" | sed -n 1p)
 KERNEL=$(printf '%s\n' "$MODEL" | sed -n 2p)
 say "== phone says: model='$DT_MODEL' kernel='$KERNEL'"
@@ -141,6 +170,11 @@ if [ "$CHECK" = 1 ]; then
 	rsh 'dmesg 2>/dev/null | grep -i -E "brcm|HT Avail|wlan|cfg80211" | tail -20'
 	say "== network devices"
 	rsh 'ls /sys/class/net; ls /sys/class/ieee80211 2>/dev/null; nmcli -t -f DEVICE,TYPE,STATE device 2>/dev/null; nmcli radio 2>/dev/null; iw reg get 2>/dev/null | head -3'
+	exit 0
+fi
+elif [ "$CHECK" = 1 ]; then
+	say "== Wi-Fi files on the card ($ROOT)"
+	ls -l "$ROOT/lib/firmware/brcm/" 2>/dev/null | grep -E "4329|htc" || say "(none)"
 	exit 0
 fi
 
@@ -206,7 +240,11 @@ PY
 
 # the MAC line
 if [ "$MAC" = auto ]; then
-	OLD=$(rsh "grep -h '^macaddr=' /lib/firmware/brcm/$NAME 2>/dev/null | tail -n1 | cut -d= -f2" 2>/dev/null || true)
+	if [ -n "$ROOT" ]; then
+		OLD=$(grep -h '^macaddr=' "$ROOT/lib/firmware/brcm/$NAME" 2>/dev/null | tail -n1 | cut -d= -f2 || true)
+	else
+		OLD=$(rsh "grep -h '^macaddr=' /lib/firmware/brcm/$NAME 2>/dev/null | tail -n1 | cut -d= -f2" 2>/dev/null || true)
+	fi
 	case "$OLD" in
 	[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F])
 		MAC=$OLD; say "== keeping the macaddr of the file already on the phone" ;;
@@ -234,18 +272,29 @@ say "== key names (values not shown):"
 cut -d= -f1 "$OUT" | tr '\n' ' '; echo
 
 if [ "$DRY" = 1 ]; then
-	say "== dry run: nothing written. Would run on the phone:"
+	say "== dry run: nothing written. Would run on the phone (or in $ROOT with --root):"
 	say "   sudo install -D -m 0644 -o root -g root /tmp/htc-leo-nvram.txt /lib/firmware/brcm/$NAME"
 	[ -n "$COUNTRY" ] && say "   sudo iw reg reload; sudo iw reg set $COUNTRY"
 	exit 0
 fi
 
 # ---------------------------------------------------------------- install
+if [ -n "$ROOT" ]; then
+	say "== writing $ROOT/lib/firmware/brcm/$NAME (sudo on this PC, if you are not root)"
+	SU=; [ "$(id -u)" = 0 ] || SU=sudo
+	$SU install -D -m 0644 -o root -g root "$OUT" "$ROOT/lib/firmware/brcm/$NAME"
+	sync
+	if [ "$(sha256sum "$ROOT/lib/firmware/brcm/$NAME" | cut -d' ' -f1)" != "$SUM" ]; then
+		say "WARNING: the file on the card does not have the checksum expected ($SUM)"; exit 1
+	fi
+	say "== installed on the card, checksum matches. Unmount the card (sync first), put it in the phone and start it."
+	exit 0
+fi
 say "== copying to the phone (/tmp first)"
 rsh 'cat > /tmp/htc-leo-nvram.txt' < "$OUT"
-say "== installing /lib/firmware/brcm/$NAME (sudo password on the phone: cheip)"
+say "== installing /lib/firmware/brcm/$NAME (devel image: sudo password from HD2_SUDO_PASS, default cheip)"
 # $NAME was checked above: letters, digits and . _ , + - only, so no quoting is needed
-rsh "echo cheip | sudo -S -p '' sh -c 'install -D -m 0644 -o root -g root /tmp/htc-leo-nvram.txt /lib/firmware/brcm/$NAME && sha256sum /lib/firmware/brcm/$NAME; rm -f /tmp/htc-leo-nvram.txt'" | tee "$WORK/remote.sum"
+rsh "printf '%s\\n' '$SUDO_PASS' | sudo -S -p '' sh -c 'install -D -m 0644 -o root -g root /tmp/htc-leo-nvram.txt /lib/firmware/brcm/$NAME && sha256sum /lib/firmware/brcm/$NAME; rm -f /tmp/htc-leo-nvram.txt'" | tee "$WORK/remote.sum"
 if ! grep -q "^$SUM " "$WORK/remote.sum"; then
 	say "WARNING: the file on the phone does not have the checksum expected ($SUM)"
 	exit 1
@@ -254,7 +303,7 @@ say "== installed, checksum matches."
 
 if [ -n "$COUNTRY" ]; then
 	say "== regulatory domain $COUNTRY (until the next reboot)"
-	rsh "echo cheip | sudo -S -p '' sh -c 'iw reg reload; iw reg set $COUNTRY; iw reg get | head -3'"
+	rsh "printf '%s\\n' '$SUDO_PASS' | sudo -S -p '' sh -c 'iw reg reload; iw reg set $COUNTRY; iw reg get | head -3'"
 fi
 
 cat <<N

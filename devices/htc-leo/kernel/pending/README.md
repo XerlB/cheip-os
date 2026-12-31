@@ -1,5 +1,7 @@
 # Pending kernel patches (written and built, not tried on the phone yet)
 
+(0091 and 0092, the modem tty driver, were tried on image 12 and moved to `../`.)
+
 - `0075-bluetooth-hci_bcm-bcm4329-no-early-baudrate.patch`: stops the line
   discipline from sending the baud command before the HCI reset for the
   BCM4329. Applies on the pristine tree; not tried. Only needed if the first
@@ -17,8 +19,6 @@
   must NOT install the udev rule for ModemManager
   (`../../pkg/udev/90-htc-leo-modem.rules.not-installed`).
 
-<<<<<<< HEAD
-<<<<<<< HEAD
 - `0076-soc-qcom-add-a-wake-up-alarm-for-suspend-to-idle.patch` and
   `0077-dts-htc-leo-wake-up-alarm-node-disabled.patch`: a wake-up alarm for
   suspend-to-idle (the match register of the DG timer, interrupt 8, marked as a
@@ -39,7 +39,6 @@
   APKBUILD chain with `git apply` and compile (W=1, gcc 15); none was tried
   on the phone. `../../tools/htc-leo-dtb-add-mdp-irq.sh` makes the 0082
   change on a copy of a dtb for a test without a new kernel.
-=======
 - `0100-dts-htc-leo-adreno-200-gpu-node-disabled.patch`: the device-tree node
   of the Adreno 200 (registers `0xa0000000`, interrupt 20) with the two GPU
   clock ids (55 IMEM, 56 GRP) added to `qcom,clk-ids`. The node stays
@@ -48,9 +47,7 @@
   dtc and `git apply --check` on the image-9 tree, not tried on the phone. Read
   `../../GPU.md` (steps 5 to 7) before enabling anything. No firmware file
   goes into git.
->>>>>>> agent/gpu
-=======
-- `0100-dts-htc-leo-camera-description-variant.patch`: new device tree
+- `0101-dts-htc-leo-camera-description-variant.patch`: new device tree
   `qcom-qsd8250-htc-leo-cam.dts` (includes the normal one) describing the
   camera: S5K3E2FX sensor node (I2C 0x10, reset GPIO 144, 24 MHz clock, parallel
   bus pins GPIO 0..15) and the VFE node (0xa0f00000, interrupt 57), all
@@ -58,7 +55,6 @@
   of that variant only. Applies after the APKBUILD's device tree patches and
   compiles with `cpp` + `dtc`; not booted. See `../../CAMERA.md`. Not in the
   APKBUILD.
->>>>>>> agent/camera
 
 Rename a patch written here to the next free number, move it to `../` and add
 it to the APKBUILD sources only after it has been tried on the phone, one

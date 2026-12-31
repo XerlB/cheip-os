@@ -1,6 +1,6 @@
 #!/bin/sh
-# SSH over the USB cable (172.16.42.1), to debug the phone from the PC
-rc-update add sshd default >/dev/null 2>&1 || true
+# (No SSH here: the remote login for development is the separate package
+# cheip-device-htc-leo-devel, see devices/htc-leo/pkg-devel.)
 # Wi-Fi: load the driver once more when its first start at boot failed
 rc-update add htc-leo-wifi-reload default >/dev/null 2>&1 || true
 # the date has no clock chip behind it: restore the saved one early

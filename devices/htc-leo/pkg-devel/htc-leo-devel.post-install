@@ -1,0 +1,7 @@
+#!/bin/sh
+# DEVEL IMAGE ONLY: SSH over the USB cable (172.16.42.1), to work on the phone
+# from the PC. The package also links sshd into the default runlevel itself;
+# the image workflow does it once more, because the rc-update of a post-install
+# is not always kept in a pmbootstrap image.
+rc-update add sshd default >/dev/null 2>&1 || true
+exit 0

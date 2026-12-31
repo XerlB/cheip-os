@@ -1,0 +1,26 @@
+# DEVEL variant of the Cheip OS image for the HTC HD2: remote login over USB.
+# The release image does not contain this package. The image workflow adds it
+# (with a known throwaway password) only when the "devel" variant is asked.
+maintainer="XerlB <xerlb@users.noreply.github.com>"
+pkgname=htc-leo-devel
+pkgver=0.1
+pkgrel=0
+pkgdesc="Cheip OS: HTC HD2 development access (SSH over USB, known password): NOT for release images"
+url="https://github.com/cheipstudio-cmyk/cheip-os"
+arch="noarch"
+license="GPL-3.0-or-later"
+depends="cheip-device-htc-leo openssh-server"
+install="$pkgname.post-install"
+options="!check"
+source="ssh-usb.conf sysctl-htc-leo-devel.conf"
+
+package() {
+	install -Dm644 "$srcdir"/ssh-usb.conf "$pkgdir"/etc/ssh/sshd_config.d/50-cheip-usb.conf
+	install -Dm644 "$srcdir"/sysctl-htc-leo-devel.conf "$pkgdir"/etc/sysctl.d/92-htc-leo-devel.conf
+	# the marker: "ls /var/lib/cheip/devel-image" tells a devel image from a release one
+	install -Dm644 /dev/null "$pkgdir"/var/lib/cheip/devel-image
+	mkdir -p "$pkgdir"/etc/runlevels/default
+	ln -sf /etc/init.d/sshd "$pkgdir"/etc/runlevels/default/sshd
+}
+
+sha512sums="SKIP"

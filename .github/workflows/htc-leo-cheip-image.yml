@@ -3,17 +3,42 @@ name: HD2 Cheip OS image
 # Cheip OS for the HTC HD2 (htc-leo): the shell cross-compiled for armv7
 # (FemtoVG/software renderer, no GPU on this phone yet), the Cheip packages,
 # our mainline-based kernel, and a microSD image for the EDK2 UEFI.
-# Debug access stays: USB networking (172.16.42.1) with SSH on the cable only.
-# Nothing here contains HTC files. Output: artifact "htc-leo-cheip-image".
-# Starts when this file changes on the port branch (GitHub only offers the
-# manual button for workflows that exist on the default branch).
+# Nothing here contains HTC files.
+#
+# Two variants of the image (see devices/htc-leo/README.md):
+#   release  what a user gets. No remote login, no known password: the login
+#            password is random, made for this build and thrown away.
+#   devel    release + package htc-leo-devel: SSH over the USB
+#            cable (172.16.42.1 only) and the known throwaway password
+#            "cheip", for working on the phone. Never to be handed out.
+# Artifacts: "htc-leo-cheip-image" (release) and "htc-leo-cheip-image-devel".
+#
+# When it runs:
+#   - push to port/htc-leo that touches the files below: both variants
+#   - push of a tag htc-leo-v*: release only
+#   - by hand (Actions > Run workflow): choose the variant, and optionally a
+#     branch or tag to build ("ref"; empty = the branch the workflow runs on).
+#     GitHub offers the button only for a workflow file that exists on the
+#     default branch.
 on:
   workflow_dispatch:
+    inputs:
+      variant:
+        description: "Which image: release, devel or both"
+        type: choice
+        options: [release, devel, both]
+        default: release
+      ref:
+        description: "Branch, tag or commit to build (empty: the one the run was started on)"
+        type: string
+        default: ""
   push:
-    branches: [port/htc-leo, test/htc-leo-image6, test/htc-leo-image7, test/htc-leo-image8, test/htc-leo-image9, test/htc-leo-image12]
+    branches: [port/htc-leo]
+    tags: ["htc-leo-v*"]
     paths:
       - ".github/workflows/htc-leo-cheip-image.yml"
       - "devices/htc-leo/pkg/**"
+      - "devices/htc-leo/pkg-devel/**"
       - "devices/htc-leo/device-htc-leo/**"
       - "devices/htc-leo/kernel/*.patch"
       - "devices/htc-leo/kernel/APKBUILD"
@@ -24,10 +49,6 @@ on:
 
 permissions:
   contents: read
-
-env:
-  # Debug phase: first password of the "cheip" user (SSH over USB only)
-  PMOS_PASSWORD: cheip
 
 jobs:
   shell:
@@ -45,6 +66,8 @@ jobs:
       CHEIP_RUSTCPU: "-C target-feature=+neon,+vfp3"
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
       - name: Version
         run: |
           VER="$(tr -d ' \n' < RELEASE)"
@@ -78,10 +101,33 @@ jobs:
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
       - uses: actions/download-artifact@v4
         with:
           name: hd2-shell-armv7
           path: prebuilt/
+
+      - name: Which variants
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          ASKED: ${{ inputs.variant }}
+        run: |
+          # by hand: what was asked (release when empty); a tag: the release
+          # image only; a push to the port branch: both
+          if [ "$EVENT" = workflow_dispatch ]; then V="${ASKED:-release}"
+          elif [ "$REF_TYPE" = tag ]; then V=release
+          else V=both
+          fi
+          case "$V" in
+            release) VARIANTS="release" ;;
+            devel) VARIANTS="devel" ;;
+            both) VARIANTS="release devel" ;;
+            *) echo "::error::unknown variant $V"; exit 1 ;;
+          esac
+          echo "VARIANTS=$VARIANTS" >> "$GITHUB_ENV"
+          echo "Image variants: $VARIANTS"
 
       - name: Version and the shell in the source tarball
         run: |
@@ -141,18 +187,8 @@ jobs:
           rm -rf "$APORTS/device/archived/device-htc-leo" "$APORTS/device/archived/linux-htc-leo"
           rm -rf "$APORTS/device/testing/device-htc-leo" "$APORTS/device/testing/linux-htc-leo"
           cp -r devices/htc-leo/device-htc-leo "$APORTS/device/testing/"
-          D="$APORTS/device/testing/device-htc-leo"
-          # No debug shell in the initramfs and no screen pager: the boot goes
-          # on to Cheip OS. The initramfs still brings up USB networking (and
-          # "pmos.debug-shell" on the loader entry brings the shell back).
-          cat > "$D/kernel-cmdline.conf" <<'EOF'
-          # The loader entry's command line replaces the bootargs of the device tree.
-          # rodata=off: the kernel tree does not boot with read-only kernel memory
-          rodata=off
-          console=tty0
-          log_buf_len=2M
-          EOF
-          printf '#!/bin/sh\n# no debug hook in the Cheip OS image\nexit 0\n' > "$D/initfs-hook.sh"
+          # The package in git already has the release command line and no debug
+          # hook (the debug ones are in devices/htc-leo/debug, for the plain image).
           mkdir -p "$APORTS/device/testing/linux-htc-leo"
           cp devices/htc-leo/kernel/APKBUILD devices/htc-leo/kernel/config-htc-leo.armv7 \
             "$APORTS/device/testing/linux-htc-leo/"
@@ -167,9 +203,11 @@ jobs:
           cp -r packaging/cheip-shell packaging/postmarketos-ui-cheip "$APORTS/cheip/"
           git archive --format=tar.gz --prefix="cheip-os-$VER/" -o "$APORTS/cheip/cheip-shell/cheip-os-$VER.tar.gz" HEAD
           cp -r devices/htc-leo/pkg "$APORTS/cheip/cheip-device-htc-leo"
+          # the devel package is always built (cheap) but only the devel image installs it
+          cp -r devices/htc-leo/pkg-devel "$APORTS/cheip/htc-leo-devel"
           cp keys/cheip-os.rsa.pub "$APORTS/cheip/postmarketos-ui-cheip/"
           pmbootstrap config ui cheip
-          for pk in device-htc-leo cheip-shell postmarketos-ui-cheip cheip-device-htc-leo; do
+          for pk in device-htc-leo cheip-shell postmarketos-ui-cheip cheip-device-htc-leo htc-leo-devel; do
             pmbootstrap checksum "$pk" || { echo "::error::checksum $pk"; tail -n 60 "$WORK/log.txt"; exit 1; }
           done
 
@@ -225,8 +263,8 @@ jobs:
         run: |
           pmbootstrap -y build --arch armv7 linux-htc-leo device-htc-leo || { tail -n 80 "$WORK/log.txt"; exit 1; }
           # a mirror that fails once is tried again
-          pmbootstrap -y build --arch armv7 cheip-shell postmarketos-ui-cheip cheip-device-htc-leo \
-            || { sleep 60; pmbootstrap -y build --arch armv7 cheip-shell postmarketos-ui-cheip cheip-device-htc-leo; } \
+          pmbootstrap -y build --arch armv7 cheip-shell postmarketos-ui-cheip cheip-device-htc-leo htc-leo-devel \
+            || { sleep 60; pmbootstrap -y build --arch armv7 cheip-shell postmarketos-ui-cheip cheip-device-htc-leo htc-leo-devel; } \
             || { tail -n 120 "$WORK/log.txt"; exit 1; }
 
       # saved even when a later step fails: the kernel takes 20 minutes
@@ -237,50 +275,89 @@ jobs:
           path: ${{ env.WORK }}/cache_ccache_armv7
           key: ccache-htc-leo-${{ github.run_id }}
 
-      - name: Image
+      - name: Image and pack (one run of the loop per variant)
         # xclip is listed on purpose: py3-pyclip (a dependency of waydroid) asks for
         # "cmd:xclip", and without it apk picks wl-clipboard-x11 from Alpine testing,
         # which conflicts with itself and stops the install (run of 22 Dec 2026)
         run: |
-          pmbootstrap -y install --zap --password "$PMOS_PASSWORD" --add cheip-device-htc-leo,xclip \
-            || { tail -n 120 "$WORK/log.txt"; exit 1; }
-          mkdir -p out
-          pmbootstrap export out
-          ls -laL out
-
-      - name: Pack (the raw image is what goes on the microSD card)
-        run: |
-          cd out
-          cp -L htc-leo.img card.img
-          if file -b card.img | grep -q 'Android sparse image'; then
-            simg2img card.img card.raw && mv -f card.raw card.img
-          fi
-          sfdisk -l card.img
-          # pmbootstrap leaves only its own services in the default runlevel
-          # (the rc-update of the Cheip post-install scripts is not kept):
-          # switch the Cheip ones on in the image itself
-          LOOP=$(sudo losetup -fP --show card.img)
-          sudo mkdir -p /mnt/hd2root && sudo mount "${LOOP}p2" /mnt/hd2root
-          for sv in networkmanager cheip-firmware cheip-usb cheip-shell cheip-bootcheck; do
-            if [ -e "/mnt/hd2root/etc/init.d/$sv" ]; then
-              sudo ln -sf "/etc/init.d/$sv" "/mnt/hd2root/etc/runlevels/default/$sv"
+          for V in $VARIANTS; do
+            echo "::group::image $V"
+            if [ "$V" = devel ]; then
+              # the known throwaway password of the devel image (SSH on the USB cable only)
+              PW=cheip
+              ADD=cheip-device-htc-leo,htc-leo-devel,xclip
+              SUFFIX=-devel
             else
-              echo "::warning::no init script for $sv"
+              # release: a random password, made now, never printed, never kept.
+              # Nobody can log in with it; there is no sshd in this image.
+              PW=$(openssl rand -hex 16)
+              echo "::add-mask::$PW"
+              ADD=cheip-device-htc-leo,xclip
+              SUFFIX=
             fi
+            pmbootstrap -y install --zap --password "$PW" --add "$ADD" \
+              || { tail -n 120 "$WORK/log.txt" | sed "s/$PW/***/g"; exit 1; }
+            rm -rf "out-$V" && mkdir -p "out-$V"
+            pmbootstrap export "out-$V"
+            ls -laL "out-$V"
+            (
+              cd "out-$V"
+              cp -L htc-leo.img card.img
+              if file -b card.img | grep -q 'Android sparse image'; then
+                simg2img card.img card.raw && mv -f card.raw card.img
+              fi
+              sfdisk -l card.img
+              # pmbootstrap leaves only its own services in the default runlevel
+              # (the rc-update of the Cheip post-install scripts is not kept):
+              # switch the Cheip ones on in the image itself
+              LOOP=$(sudo losetup -fP --show card.img)
+              sudo mkdir -p /mnt/hd2root && sudo mount "${LOOP}p2" /mnt/hd2root
+              SVC="networkmanager cheip-firmware cheip-usb cheip-shell cheip-bootcheck"
+              [ "$V" = devel ] && SVC="$SVC sshd"
+              for sv in $SVC; do
+                if [ -e "/mnt/hd2root/etc/init.d/$sv" ]; then
+                  sudo ln -sf "/etc/init.d/$sv" "/mnt/hd2root/etc/runlevels/default/$sv"
+                else
+                  echo "::warning::no init script for $sv"
+                fi
+              done
+              if [ "$V" = devel ]; then
+                # development only: the screen stays on for 5 minutes
+                echo "screen_timeout=4" | sudo tee -a /mnt/hd2root/var/lib/cheip/prefs.default >/dev/null
+              else
+                # a release image must have neither the devel marker nor sshd
+                for f in var/lib/cheip/devel-image etc/ssh/sshd_config.d/50-cheip-usb.conf etc/runlevels/default/sshd; do
+                  if [ -e "/mnt/hd2root/$f" ] || [ -L "/mnt/hd2root/$f" ]; then
+                    echo "::error::release image contains /$f"; exit 1
+                  fi
+                done
+              fi
+              ls -l /mnt/hd2root/etc/runlevels/default
+              sudo umount /mnt/hd2root && sudo losetup -d "$LOOP"
+            ) || exit 1
+            mkdir -p "dist/$V"
+            mv "out-$V/card.img" "dist/$V/htc-leo-cheip$SUFFIX.img"
+            rm -rf "out-$V"
+            (cd "dist/$V" && xz -T0 -3 "htc-leo-cheip$SUFFIX.img" && sha256sum "htc-leo-cheip$SUFFIX.img.xz" | tee SHA256)
+            echo "::endgroup::"
           done
-          ls -l /mnt/hd2root/etc/runlevels/default
-          sudo umount /mnt/hd2root && sudo losetup -d "$LOOP"
-          mv card.img ../htc-leo-cheip.img
-          cd ..
-          xz -T0 -3 htc-leo-cheip.img
-          sha256sum htc-leo-cheip.img.xz | tee SHA256
 
       - uses: actions/upload-artifact@v4
+        if: hashFiles('dist/release/*.xz') != ''
         with:
           name: htc-leo-cheip-image
           path: |
-            htc-leo-cheip.img.xz
-            SHA256
+            dist/release/htc-leo-cheip.img.xz
+            dist/release/SHA256
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('dist/devel/*.xz') != ''
+        with:
+          name: htc-leo-cheip-image-devel
+          path: |
+            dist/devel/htc-leo-cheip-devel.img.xz
+            dist/devel/SHA256
           if-no-files-found: error
 
       - name: Log on failure

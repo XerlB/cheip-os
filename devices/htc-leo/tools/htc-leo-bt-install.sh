@@ -21,17 +21,28 @@
 # well formed patch RAM file: a chain of HCI "write RAM" commands (0xfc4c)
 # ending with one "launch RAM" (0xfc4e), nothing else, no byte left over.
 #
-# What it writes on the phone: ONE file, /lib/firmware/brcm/BCM4329B1.hcd,
-# through ssh + sudo. No reboot. With --cycle it also powers the Bluetooth
-# chip off for 15 s and on again, which makes the kernel load the file now.
+# What it writes: ONE file, /lib/firmware/brcm/BCM4329B1.hcd. Two ways to
+# reach the phone:
+#
+#   - over USB with ssh + sudo: only the DEVEL image has a login (user cheip,
+#     known throwaway password "cheip", see README.md). The RELEASE image has
+#     no remote login at all. No reboot; with --cycle it also powers the
+#     Bluetooth chip off for 15 s and on again, which makes the kernel load the
+#     file now.
+#   - --root DIR: with the microSD card in the PC, DIR is the card's second
+#     partition (the root file system, label pmOS_root) mounted on the PC. This
+#     is the way for a release image. Needs sudo on the PC to write into the
+#     mounted card; the phone loads the file at its next start.
+#
 # Roll back: delete that file (and --cycle again, or restart).
 #
 # Needs the device tree with Bluetooth (patch 0062, in the default device
 # tree from image 10 on; before that, boot the "-bt" entry, see
 # BLUETOOTH-GPS-CAMERA.md).
 #
-# Examples (phone plugged in by USB, ssh password is "cheip"):
-#   htc-leo-bt-install.sh --check
+# Examples:
+#   htc-leo-bt-install.sh --root /mnt/hd2root               # card in the PC
+#   htc-leo-bt-install.sh --check                           # devel image over USB
 #   htc-leo-bt-install.sh --iface enp0s20f0u4i2 --dry-run
 #   htc-leo-bt-install.sh --iface enp0s20f0u4i2 --cycle
 #   htc-leo-bt-install.sh --iface enp0s20f0u4i2 --file ~/BCM4329B1.hcd --cycle
@@ -40,6 +51,9 @@ set -o pipefail
 
 HOST=172.16.42.1
 USER_NAME=cheip
+# sudo password on the phone: only the devel image has one (known, throwaway)
+SUDO_PASS=${HD2_SUDO_PASS:-cheip}
+ROOT=
 IFACE=
 FILE=
 NAME=BCM4329B1.hcd
@@ -61,12 +75,14 @@ Options:
   --iface IF       use this network interface to reach the phone (needed when another
                    phone with the same address 172.16.42.1 may be plugged in)
   --host IP        phone address (default 172.16.42.1)
+  --root DIR       card in the PC: DIR is its root partition, mounted. No ssh.
   --file FILE      use your own .hcd file instead of the public one
   --name NAME      file name in /lib/firmware/brcm (default BCM4329B1.hcd; the kernel tries
                    BCM4329B1.htc,leo.hcd first)
   --cycle          after installing, power the chip off 15 s and on again (loads the file now)
   --force          continue even if the SHA-256 of the public file differs
 Set SSH_OPTS to add ssh options (example: SSH_OPTS="-o PreferredAuthentications=password").
+Set HD2_SUDO_PASS if the sudo password of your devel image is not the default one.
 U
 }
 
@@ -76,6 +92,7 @@ while [ $# -gt 0 ]; do
 	--dry-run) DRY=1 ;;
 	--iface) IFACE=$2; shift ;;
 	--host) HOST=$2; shift ;;
+	--root) ROOT=$2; shift ;;
 	--file) FILE=$2; shift ;;
 	--name) NAME=$2; shift ;;
 	--cycle) CYCLE=1 ;;
@@ -85,6 +102,18 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
+
+case "$SUDO_PASS" in
+	*[!A-Za-z0-9._-]*|"") echo "HD2_SUDO_PASS: letters, digits and . _ - only" >&2; exit 2 ;;
+esac
+if [ -n "$ROOT" ]; then
+	[ -d "$ROOT" ] || { echo "--root: no such directory: $ROOT" >&2; exit 2; }
+	[ "$CYCLE" = 0 ] || { echo "--cycle needs the running phone (not with --root)" >&2; exit 2; }
+	# the root partition of an HD2 Cheip OS image has our Bluetooth service
+	[ -e "$ROOT/etc/init.d/htc-leo-bt-patch" ] || {
+		echo "--root: $ROOT does not look like the root partition of the HD2 image" >&2
+		echo "(no /etc/init.d/htc-leo-bt-patch). Nothing was changed." >&2; exit 2; }
+fi
 
 # only plain file names, nothing that could walk out of /lib/firmware/brcm
 case "$NAME" in
@@ -100,12 +129,13 @@ rsh() { ssh "${SSH_BASE[@]}" "$USER_NAME@$HOST" "$@"; }
 say() { printf '%s\n' "$*"; }
 
 # ---------------------------------------------------------------- the phone
+if [ -z "$ROOT" ]; then
 say "== route to $HOST (a second phone with the same address would show here)"
 ip route get "$HOST" 2>&1 | head -2 || true
 [ -z "$IFACE" ] && say "(no --iface given: if two phones are plugged in, give the interface of the HD2)"
 
 MODEL=$(rsh 'tr -d "\0" < /proc/device-tree/model; echo; uname -r' 2>/dev/null) || {
-	say "cannot reach the phone with ssh (cable? password is cheip)"; exit 1; }
+	say "cannot reach the phone with ssh (cable? a release image has no ssh: use --root with the card in the PC)"; exit 1; }
 DT_MODEL=$(printf '%s\n' "$MODEL" | sed -n 1p)
 KERNEL=$(printf '%s\n' "$MODEL" | sed -n 2p)
 say "== phone says: model='$DT_MODEL' kernel='$KERNEL'"
@@ -119,6 +149,11 @@ if [ "$CHECK" = 1 ]; then
 	rsh 'ls -l /lib/firmware/brcm/ 2>/dev/null | grep -E "BCM4329|htc,leo" || echo "(none: the radio stays silent)"'
 	say "== Bluetooth device and kernel log"
 	rsh 'ls /sys/class/bluetooth 2>/dev/null || echo "(no hci device: device tree without Bluetooth?)"; dmesg 2>/dev/null | grep -i -E "Bluetooth: hci|hci_uart" | tail -15'
+	exit 0
+fi
+elif [ "$CHECK" = 1 ]; then
+	say "== Bluetooth firmware files on the card ($ROOT)"
+	ls -l "$ROOT/lib/firmware/brcm/" 2>/dev/null | grep -E "BCM4329|htc,leo" || say "(none: the radio stays silent)"
 	exit 0
 fi
 
@@ -174,18 +209,30 @@ SUM=$(sha256sum "$OUT" | cut -d' ' -f1)
 say "== file to install: $(wc -c < "$OUT") bytes, sha256 $SUM"
 
 if [ "$DRY" = 1 ]; then
-	say "== dry run: nothing written. Would run on the phone:"
+	say "== dry run: nothing written. Would run on the phone (or in $ROOT with --root):"
 	say "   sudo install -D -m 0644 -o root -g root /tmp/htc-leo-bt.hcd /lib/firmware/brcm/$NAME"
 	[ "$CYCLE" = 1 ] && say "   then unbind / wait 15 s / bind the hci_uart_bcm serdev device"
 	exit 0
 fi
 
 # ---------------------------------------------------------------- install
+if [ -n "$ROOT" ]; then
+	say "== writing $ROOT/lib/firmware/brcm/$NAME (sudo on this PC, if you are not root)"
+	SU=; [ "$(id -u)" = 0 ] || SU=sudo
+	$SU install -D -m 0644 -o root -g root "$OUT" "$ROOT/lib/firmware/brcm/$NAME"
+	sync
+	if [ "$(sha256sum "$ROOT/lib/firmware/brcm/$NAME" | cut -d' ' -f1)" != "$SUM" ]; then
+		say "WARNING: the file on the card does not have the checksum expected ($SUM)"; exit 1
+	fi
+	say "== installed on the card, checksum matches. Unmount the card (sync first), put it in the phone and start it."
+	say "   The phone loads the file by itself at start (service htc-leo-bt-patch, about 40 s after power on)."
+	exit 0
+fi
 say "== copying to the phone (/tmp first)"
 rsh 'cat > /tmp/htc-leo-bt.hcd' < "$OUT"
-say "== installing /lib/firmware/brcm/$NAME (sudo password on the phone: cheip)"
+say "== installing /lib/firmware/brcm/$NAME (devel image: sudo password from HD2_SUDO_PASS, default cheip)"
 # $NAME was checked above: letters, digits and . _ , + - only, so no quoting is needed
-rsh "echo cheip | sudo -S -p '' sh -c 'install -D -m 0644 -o root -g root /tmp/htc-leo-bt.hcd /lib/firmware/brcm/$NAME && sha256sum /lib/firmware/brcm/$NAME; rm -f /tmp/htc-leo-bt.hcd'" > "$WORK/remote.sum"
+rsh "printf '%s\\n' '$SUDO_PASS' | sudo -S -p '' sh -c 'install -D -m 0644 -o root -g root /tmp/htc-leo-bt.hcd /lib/firmware/brcm/$NAME && sha256sum /lib/firmware/brcm/$NAME; rm -f /tmp/htc-leo-bt.hcd'" > "$WORK/remote.sum"
 if ! grep -q "^$SUM " "$WORK/remote.sum"; then
 	say "WARNING: the file on the phone does not have the checksum expected ($SUM)"
 	exit 1
@@ -194,7 +241,7 @@ say "== installed, checksum matches."
 
 if [ "$CYCLE" = 1 ]; then
 	say "== powering the Bluetooth chip off for 15 s and on again"
-	rsh "echo cheip | sudo -S -p '' sh -c '
+	rsh "printf '%s\\n' '$SUDO_PASS' | sudo -S -p '' sh -c '
 		D=/sys/bus/serial/drivers/hci_uart_bcm
 		S=\$(ls /sys/bus/serial/devices 2>/dev/null | grep -e - | head -n 1)
 		[ -n \"\$S\" ] || { echo \"no serdev device: device tree without Bluetooth?\"; exit 1; }
