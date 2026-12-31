@@ -118,6 +118,50 @@ enum smem_item {
 #define SMSM_MODEM_BREAK 0x04000000
 #define SMSM_MODEM_CONTINUE 0x08000000
 
+/*
+ * Power handshake words (N-way layout), from pm.c of the Code Aurora
+ * android-msm-2.6.35 kernel (read, never run on this phone):
+ *   word 3 = SMSM_STATE_APPS_DEM          written by Linux ("power slave")
+ *   word 6 = SMSM_STATE_POWER_MASTER_DEM  written by the modem ("power master")
+ * Linux asks the modem for permission to sleep by clearing DEM_SLAVE_RUN and
+ * setting DEM_SLAVE_PWRC (or _SLEEP), then waits for DEM_MASTER_RSA.
+ * The master bits of the apps processor are the low 6 bits of word 6.
+ */
+#define SMSM_STATE_APPS_DEM		3
+#define SMSM_STATE_POWER_MASTER_DEM	6
+
+#define DEM_SLAVE_RUN			0x0001
+#define DEM_SLAVE_PWRC			0x0002
+#define DEM_SLAVE_PWRC_DELAY		0x0004
+#define DEM_SLAVE_PWRC_EARLY_EXIT	0x0008
+#define DEM_SLAVE_WFPI			0x0010
+#define DEM_SLAVE_SLEEP			0x0020
+#define DEM_SLAVE_SLEEP_EXIT		0x0040
+#define DEM_SLAVE_MSGS_REDUCED		0x0080
+#define DEM_SLAVE_RESET			0x0100
+#define DEM_SLAVE_PWRC_SUSPEND		0x0200
+
+#define DEM_MASTER_RUN			0x01
+#define DEM_MASTER_RSA			0x02
+#define DEM_MASTER_PWRC_EARLY_EXIT	0x04
+#define DEM_MASTER_SLEEP_EXIT		0x08
+#define DEM_MASTER_READY		0x10
+#define DEM_MASTER_SLEEP		0x20
+
+/* item SMEM_APPS_DEM_SLAVE_DATA (334, 56 bytes on this phone): what Linux tells the modem */
+struct smem_dem_slave_data {
+	uint32_t sleep_time;		/* 32768 Hz ticks, at most 0x6DDD000 (about 59 minutes) */
+	uint32_t interrupt_mask;	/* which wake-up interrupts the modem must watch for Linux */
+	uint32_t resources_used;
+	uint32_t reserved1;
+	uint32_t wakeup_reason;		/* set by the modem: RPC, INT, GPIO, TIMER, ALARM, RESET */
+	uint32_t pending_interrupts;	/* set by the modem: which of interrupt_mask fired */
+	uint32_t rpc_prog;
+	uint32_t rpc_proc;
+	char     smd_port_name[20];
+	uint32_t reserved2;
+};
+
 /* channel allocation table (item SMEM_CHANNEL_ALLOC_TBL): 64 entries */
 struct smd_alloc_elm {
 	char name[20];

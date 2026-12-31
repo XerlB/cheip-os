@@ -1,0 +1,71 @@
+#!/bin/sh
+# HTC HD2: the phone has no clock chip the kernel can read (no RTC node), so
+# every boot starts in 1970. Keep the date like "fake-hwclock" does:
+#
+#   restore       at boot: set the clock to the last saved time (never back)
+#   save          write the current time, when it is plausible
+#   watch         save every 10 minutes (run by the OpenRC service)
+#   advance SECS  add SECS to the clock (after a sleep the kernel did not count)
+#
+# The file is the one the Cheip shell already keeps (cheip-shell.initd saves it
+# every 5 to 30 minutes and sets the time from the network): the two agree.
+# Nothing here talks to the modem. Run as root.
+F=${HTC_LEO_CLOCK_FILE:-/var/lib/cheip/last-time}
+# 1 Jan 2026: a clock below this is certainly wrong (the port is from 2026)
+FLOOR=1767225600
+# the package's own file is at least as new as the image it came from
+SELF=${HTC_LEO_CLOCK_SELF:-/etc/init.d/htc-leo-clock}
+
+num() { case "$1" in ""|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
+
+# the best guess of "now" that is not in the past: saved time or floor
+best() {
+	b=$FLOOR
+	m=$(stat -c %Y "$SELF" 2>/dev/null) && num "$m" && [ "$m" -gt "$b" ] && b=$m
+	s=$(cat "$F" 2>/dev/null) && num "$s" && [ "$s" -gt "$b" ] && b=$s
+	echo "$b"
+}
+
+save() {
+	n=$(date +%s)
+	[ "$n" -ge "$FLOOR" ] || return 0
+	mkdir -p "${F%/*}"
+	# do not move the saved time backwards (a manual set to the past is the
+	# user's choice, but a half-restored clock must not erase a good time)
+	s=$(cat "$F" 2>/dev/null)
+	if num "$s" && [ "$n" -lt "$s" ] && [ ! -e "${F%/*}/manual-time" ]; then
+		return 0
+	fi
+	echo "$n" > "$F.tmp" && mv "$F.tmp" "$F"
+}
+
+case "${1:-}" in
+restore)
+	b=$(best)
+	n=$(date +%s)
+	if [ "$n" -lt "$b" ]; then
+		date -s "@$b" >/dev/null 2>&1 && logger -t htc-leo-clock "no clock chip: time set to the last saved one ($(date))"
+	fi
+	;;
+save)
+	save
+	;;
+watch)
+	while :; do
+		sleep 600
+		save
+	done
+	;;
+advance)
+	num "${2:-}" || { echo "usage: htc-leo-clock advance SECONDS" >&2; exit 2; }
+	# at most one day in one go: a bigger number is a bug somewhere else
+	[ "$2" -le 86400 ] || { echo "too long" >&2; exit 2; }
+	n=$(date +%s)
+	date -s "@$((n + $2))" >/dev/null 2>&1
+	;;
+*)
+	echo "usage: htc-leo-clock restore|save|watch|advance SECONDS" >&2
+	exit 2
+	;;
+esac
+exit 0

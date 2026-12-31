@@ -1,0 +1,141 @@
+#!/bin/sh
+# NOT INSTALLED. HTC HD2: suspend-to-idle for the Cheip OS automatic sleep.
+#
+# The shell (shell/src/ctl_sleep.rs) starts automatic sleep as soon as this file
+# exists as /usr/libexec/cheip/cheip-sleep. Do NOT install it before the steps
+# of devices/htc-leo/POWER.md (section 8) have been tried by hand on the phone:
+# the first real "echo freeze > /sys/power/state" has never been run here.
+#
+#   cheip-sleep SECONDS   sleep at most SECONDS (0: no limit), if nothing below
+#                         needs the phone awake. Run as root.
+#
+# How it works (design, nothing here is tested on the phone):
+# - suspend-to-idle only (the CPU waits in WFI, everything stays powered, the
+#   modem is not told anything). No handshake with the modem, see POWER.md.
+# - the phone has no clock chip, so a timed wake-up needs the "wakealarm"
+#   driver (kernel/pending/0076). Without it this helper refuses to sleep
+#   (the shell would miss its alarms), unless the file
+#   /var/lib/cheip/sleep-no-alarm exists (testing: only a key press wakes it).
+# - the kernel does not count the time spent asleep (no clock source that runs
+#   during suspend is declared), so the helper measures it with the driver's
+#   free running counter, in slices of at most 10 minutes (the counter wraps
+#   after 894 s), and adds it to the clock with htc-leo-clock.
+# - wake sources today: the power key (kernel patch 0072) and the alarm.
+#   NOT the USB cable, NOT the modem (no calls or messages while asleep).
+#
+# /var/lib/cheip/no-sleep        never sleep
+# /var/lib/cheip/sleep-plugged   sleep even with a cable in (testing)
+# /var/lib/cheip/sleep-no-alarm  sleep without the wake alarm (testing)
+SYS=${CHEIP_SLEEP_SYS:-/sys}
+LOG=${CHEIP_SLEEP_LOG:-/var/log/cheip-sleep.log}
+STATE=${CHEIP_SLEEP_STATE:-/var/lib/cheip}
+CLOCK=${CHEIP_SLEEP_CLOCK:-/usr/libexec/cheip/htc-leo-clock}
+RUN=${CHEIP_SLEEP_RUN:-/run}
+SLICE=600
+secs=${1:-}
+case "$secs" in ""|*[!0-9]*) echo "usage: cheip-sleep SECONDS" >&2; exit 2 ;; esac
+
+note() {
+	[ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -lt 200000 ] || : > "$LOG"
+	echo "$(date '+%F %T') $*" >> "$LOG"
+}
+# refused: said once, not every half minute
+no() {
+	echo "$*"
+	[ "$(cat "$RUN"/cheip-sleep-why 2>/dev/null)" = "$*" ] || { echo "$*" > "$RUN"/cheip-sleep-why; note "awake: $*"; }
+	exit 3
+}
+
+# the wake alarm driver (kernel/pending/0076), if it is there
+WA=
+for d in "$SYS"/bus/platform/drivers/htcleo-wakealarm/*; do
+	[ -e "$d/wake_after_ms" ] && WA=$d
+done
+
+# checks that must hold before every slice
+check() {
+	[ ! -e "$STATE/no-sleep" ] || no "switched off ($STATE/no-sleep)"
+	count=$(timeout 5 cat "$SYS/power/wakeup_count") || no "a wake-up event is being handled"
+	# screen on again since the shell asked (power key just pressed)
+	for f in "$SYS"/class/backlight/*/bl_power; do
+		[ ! -e "$f" ] || [ "$(cat "$f")" != 0 ] || no "the screen is on"
+	done
+	# on a cable nothing is saved and USB stays usable for development; the
+	# charger driver polls the modem, so it is the only way to know
+	if [ ! -e "$STATE/sleep-plugged" ]; then
+		charger=
+		for p in "$SYS"/class/power_supply/*; do
+			[ "$(cat "$p/type" 2>/dev/null)" != Battery ] || continue
+			[ -r "$p/online" ] || continue
+			charger=1
+			[ "$(cat "$p/online" 2>/dev/null)" = 0 ] || no "plugged in"
+		done
+		[ -n "$charger" ] || no "no charger driver, cannot tell if plugged in"
+	fi
+	! grep -qs RUNNING /proc/asound/card*/pcm*/sub*/status || no "sound is playing or recording"
+	for f in "$SYS"/class/leds/*flash*/brightness "$SYS"/class/leds/*torch*/brightness; do
+		[ ! -e "$f" ] || [ "$(cat "$f")" = 0 ] || no "the flashlight is on"
+	done
+	! pidof apk >/dev/null || no "packages are being installed"
+	# the modem cannot wake the phone: a tty on its AT channel, or a modem
+	# known to ModemManager, means calls and messages would be lost
+	if grep -qs '^htcleo_smd_tty ' /proc/modules; then
+		no "the modem channel driver is loaded, it could not wake the phone"
+	fi
+	if command -v mmcli >/dev/null && timeout 5 mmcli -L 2>/dev/null | grep -q /Modem/; then
+		no "a modem is in use, it could not wake the phone"
+	fi
+	if [ -z "$WA" ] && [ ! -e "$STATE/sleep-no-alarm" ]; then
+		no "no wake alarm driver: the shell's alarms would be missed"
+	fi
+}
+
+# elapsed ticks of the free running counter between two readings
+ticks() { echo $(( ($2 - $1 + 4294967296) % 4294967296 )); }
+
+remaining=$secs
+total=0
+while :; do
+	check
+	slice=$SLICE
+	if [ "$secs" -gt 0 ]; then
+		[ "$remaining" -lt "$slice" ] && slice=$remaining
+		[ "$slice" -ge 1 ] || break
+	fi
+	fired0=0
+	if [ -n "$WA" ]; then
+		fired0=$(cat "$WA/fired")
+		echo $((slice * 1000)) > "$WA/wake_after_ms" || no "cannot arm the wake alarm"
+		c0=$(cat "$WA/counter")
+		hz=$(cat "$WA/hz")
+	fi
+	echo "$count" > "$SYS/power/wakeup_count" 2>/dev/null || { [ -z "$WA" ] || echo 0 > "$WA/wake_after_ms"; no "a wake-up event just came"; }
+	rm -f "$RUN"/cheip-sleep-why
+	note "sleeping (slice $slice s, asked $secs s)"
+	sync
+	echo freeze > "$SYS/power/state"
+	status=$?
+	slept=0
+	fired=0
+	if [ -n "$WA" ]; then
+		c1=$(cat "$WA/counter")
+		echo 0 > "$WA/wake_after_ms"
+		fired=$(( $(cat "$WA/fired") - fired0 ))
+		slept=$(( $(ticks "$c0" "$c1") / hz ))
+		# the kernel clock stood still while asleep: give those seconds back
+		[ "$slept" -le "$((SLICE + 60))" ] && [ -x "$CLOCK" ] && "$CLOCK" advance "$slept"
+	fi
+	total=$((total + slept))
+	remaining=$((remaining - slice))
+	note "awake after about $slept s (alarm fired $fired, status $status), battery $(cat "$SYS"/class/power_supply/*/capacity 2>/dev/null | head -n 1)%"
+	# only the alarm ended this slice and time is left: sleep on. Any other
+	# wake-up (power key, error) ends the sleep, the shell decides what next
+	[ "$status" = 0 ] && [ "$fired" -ge 1 ] || break
+	[ "$secs" -eq 0 ] || [ "$remaining" -gt 0 ] || break
+done
+
+# after a long sleep the network time is the better clock
+if [ "$total" -ge 600 ]; then
+	pidof chronyd >/dev/null && chronyc makestep >/dev/null 2>&1
+fi
+exit "${status:-0}"

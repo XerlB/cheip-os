@@ -1,0 +1,28 @@
+#!/sbin/openrc-run
+# HTC HD2: keep the date across restarts (the phone has no clock chip for Linux).
+#
+# Restores the last saved time very early (before the network and the shell
+# start), saves it every 10 minutes and at a clean stop. The clock itself is
+# still set from the network by the shell (and chrony, if it is ever added).
+# Nothing here touches the modem. See devices/htc-leo/POWER.md, section 5.
+
+description="HTC HD2: keep the date across restarts"
+
+command="/usr/libexec/cheip/htc-leo-clock"
+command_args="watch"
+command_background=true
+pidfile="/run/htc-leo-clock.pid"
+
+depend() {
+	need localmount
+	after hwclock swclock
+	before bootmisc networkmanager chronyd cheip-shell
+}
+
+start_pre() {
+	/usr/libexec/cheip/htc-leo-clock restore
+}
+
+stop_post() {
+	/usr/libexec/cheip/htc-leo-clock save
+}

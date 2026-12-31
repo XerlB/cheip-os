@@ -10,7 +10,7 @@ license="GPL-3.0-or-later"
 depends="cheip-shell postmarketos-ui-cheip openssh-server linux-firmware-brcm"
 install="$pkgname.post-install"
 options="!check"
-source="shell.env ssh-usb.conf sysctl-htc-leo.conf prefs.default modprobe-htc-leo.conf htc-leo-wifi-reload.initd modules-load-htc-leo-bt.conf sysctl-htc-leo-freeze-debug.conf"
+source="shell.env ssh-usb.conf sysctl-htc-leo.conf prefs.default modprobe-htc-leo.conf htc-leo-wifi-reload.initd modules-load-htc-leo-bt.conf sysctl-htc-leo-freeze-debug.conf htc-leo-clock htc-leo-clock.initd"
 
 package() {
 	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
@@ -31,6 +31,12 @@ package() {
 	install -Dm644 "$srcdir"/modules-load-htc-leo-bt.conf "$pkgdir"/etc/modules-load.d/htc-leo-bt.conf
 	# freeze hunting (FREEZE.md): installed where sysctl does not read it; switched on by hand
 	install -Dm644 "$srcdir"/sysctl-htc-leo-freeze-debug.conf "$pkgdir"/usr/share/cheip/htc-leo/sysctl-freeze-debug.conf
+	# No clock chip for Linux: the date is kept in a file (see POWER.md section 5).
+	# Boot runlevel, so the time is back before the network and the shell start
+	install -Dm755 "$srcdir"/htc-leo-clock "$pkgdir"/usr/libexec/cheip/htc-leo-clock
+	install -Dm755 "$srcdir"/htc-leo-clock.initd "$pkgdir"/etc/init.d/htc-leo-clock
+	mkdir -p "$pkgdir"/etc/runlevels/boot
+	ln -sf /etc/init.d/htc-leo-clock "$pkgdir"/etc/runlevels/boot/htc-leo-clock
 }
 
 sha512sums="SKIP"

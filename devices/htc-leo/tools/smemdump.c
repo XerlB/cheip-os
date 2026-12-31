@@ -243,6 +243,47 @@ int main(int argc, char **argv)
 		printf("  SMSM_SHARED_STATE not allocated\n");
 	}
 
+	/* the power handshake words (read only; names from pm.c of the CAF 2.6.35 kernel) */
+	if (nway && (off = item_off(SMEM_SMSM_SHARED_STATE, &sz)) && sz >= 7 * 4) {
+		static const struct { uint32_t bit; const char *name; } slave[] = {
+			{ DEM_SLAVE_RUN, "RUN" }, { DEM_SLAVE_PWRC, "PWRC" },
+			{ DEM_SLAVE_PWRC_DELAY, "PWRC_DELAY" },
+			{ DEM_SLAVE_PWRC_EARLY_EXIT, "PWRC_EARLY_EXIT" },
+			{ DEM_SLAVE_WFPI, "WFPI" }, { DEM_SLAVE_SLEEP, "SLEEP" },
+			{ DEM_SLAVE_SLEEP_EXIT, "SLEEP_EXIT" },
+			{ DEM_SLAVE_MSGS_REDUCED, "MSGS_REDUCED" }, { DEM_SLAVE_RESET, "RESET" },
+			{ DEM_SLAVE_PWRC_SUSPEND, "PWRC_SUSPEND" },
+		};
+		static const struct { uint32_t bit; const char *name; } master[] = {
+			{ DEM_MASTER_RUN, "RUN" }, { DEM_MASTER_RSA, "RSA" },
+			{ DEM_MASTER_PWRC_EARLY_EXIT, "PWRC_EARLY_EXIT" },
+			{ DEM_MASTER_SLEEP_EXIT, "SLEEP_EXIT" }, { DEM_MASTER_READY, "READY" },
+			{ DEM_MASTER_SLEEP, "SLEEP" },
+		};
+		uint32_t w3 = rd32(off + SMSM_STATE_APPS_DEM * 4);
+		uint32_t w6 = rd32(off + SMSM_STATE_POWER_MASTER_DEM * 4);
+		printf("== power handshake (read only; names from the CAF 2.6.35 pm.c) ==\n");
+		printf("  apps DEM slave word 3 = 0x%08x:", w3);
+		for (unsigned i = 0; i < sizeof slave / sizeof *slave; i++)
+			if (w3 & slave[i].bit)
+				printf(" %s", slave[i].name);
+		printf("\n  power master word 6   = 0x%08x, apps part (low 6 bits):", w6);
+		for (unsigned i = 0; i < sizeof master / sizeof *master; i++)
+			if (w6 & master[i].bit)
+				printf(" %s", master[i].name);
+		printf("\n");
+		if ((off = item_off(SMEM_APPS_DEM_SLAVE_DATA, &sz))) {
+			struct smem_dem_slave_data d;
+			memcpy(&d, snap + off, sz < sizeof d ? sz : sizeof d);
+			printf("  APPS_DEM_SLAVE_DATA (%u bytes): sleep_time %u interrupt_mask 0x%08x "
+			       "resources_used 0x%08x wakeup_reason 0x%08x pending_interrupts 0x%08x\n",
+			       sz, d.sleep_time, d.interrupt_mask, d.resources_used,
+			       d.wakeup_reason, d.pending_interrupts);
+		} else {
+			printf("  APPS_DEM_SLAVE_DATA (item 334) not allocated\n");
+		}
+	}
+
 	printf("== channel table ==\n");
 	if (!(off = item_off(SMEM_CHANNEL_ALLOC_TBL, &sz))) {
 		printf("  CHANNEL_ALLOC_TBL not allocated: the modem has created no channel\n");

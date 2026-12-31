@@ -1,0 +1,324 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] soc: qcom: add a wake-up alarm for suspend-to-idle on the HTC HD2 (DG timer match)
+
+The HD2 has no clock chip Linux can use, so nothing can end a suspend-to-idle
+after a given time and nothing tells how long the phone slept. This driver
+uses the match register of the free running DG timer as a wake-up alarm (VIC
+input 8, marked as a wake-up interrupt) and exposes the counter, so a helper
+can sleep in slices of at most 10 minutes and give the clock the time that
+the kernel did not count.
+
+Off by default in every way: tristate with default n, not in the kernel
+config of the port, and the device tree node of the next patch is disabled.
+Outside suspend the alarm can be tried safely (it only makes interrupt 8
+count in /proc/interrupts). Compiles as a module with gcc 14, W=1, no
+warning; not tried on the phone.
+---
+--- /dev/null
++++ b/drivers/soc/qcom/htcleo-wakealarm.c
+@@ -0,0 +1,272 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Wake-up alarm for suspend-to-idle on the QSD8250 (HTC HD2).
++ *
++ * The phone has no clock chip the kernel can use, so nothing can end a
++ * suspend-to-idle ("echo freeze > /sys/power/state") after a given time: the
++ * tick is stopped during the sleep, and only the power key (patch 0072) wakes
++ * the phone. This driver uses the match register of the free running "DG"
++ * timer of the CSR block (the one the clock source of timer-qcom.c reads) as
++ * a wake-up alarm: when the counter reaches the match value the timer raises
++ * its interrupt (VIC input 8, INT_DEBUG_TIMER_EXP in the old kernels), which is
++ * marked as a wake-up interrupt, so the sleep ends.
++ *
++ * It does not touch the counter or the enable bit: the clock source keeps
++ * working. It only writes the match register, and only when asked.
++ *
++ * The counter runs at 4.8 MHz (TCXO / 4) and is 32 bits wide, so it wraps
++ * every 894 s: one alarm can be at most about 838 s away. The same counter
++ * also tells how long the phone slept (the kernel clock does not count the
++ * time spent in suspend-to-idle on this phone: its clock source is not marked
++ * as running during suspend). It runs while the CPU waits in WFI with
++ * everything powered, which is what suspend-to-idle is; it is NOT known to run
++ * in a real power collapse, so do not use it for that.
++ *
++ * sysfs, in /sys/bus/platform/drivers/htcleo-wakealarm/<device>/:
++ *   wake_after_ms  write N: raise the wake-up interrupt N ms from now (1 ms to
++ *                  about 838 s); write 0: cancel
++ *   counter        the free running counter now (32 bits, decimal)
++ *   hz             counter frequency
++ *   armed          1 while an alarm waits
++ *   fired          how many alarms went off since the driver loaded
++ *
++ * Outside suspend the same interrupt fires too, which makes a safe first test
++ * (arm 2000 ms, watch /proc/interrupts), see devices/htc-leo/POWER.md.
++ *
++ * The device tree node is "disabled" by default: nothing happens until it is
++ * switched on on purpose.
++ */
++
++#include <linux/interrupt.h>
++#include <linux/io.h>
++#include <linux/kstrtox.h>
++#include <linux/math64.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/pm_wakeup.h>
++#include <linux/spinlock.h>
++#include <linux/sysfs.h>
++
++#define DGT_MATCH_VAL		0x0
++#define DGT_COUNT_VAL		0x4
++
++#define DGT_DEFAULT_HZ		4800000
++/* 1 ms at 4.8 MHz is 4800 ticks: shorter would risk missing the match */
++#define MIN_MS			1
++/* far above the real limit (about 838 s), only so that ms * hz cannot overflow */
++#define MAX_MS			1000000ULL
++/* a bit less than one wrap of the 32 bit counter */
++#define MAX_TICKS		0xf0000000ULL
++
++struct htcleo_wakealarm {
++	struct device *dev;
++	void __iomem *base;
++	u32 hz;
++	int irq;
++	bool armed;
++	u32 fired;
++	spinlock_t lock;
++};
++
++static u32 wa_count(struct htcleo_wakealarm *wa)
++{
++	return readl_relaxed(wa->base + DGT_COUNT_VAL);
++}
++
++static irqreturn_t wa_irq(int irq, void *data)
++{
++	struct htcleo_wakealarm *wa = data;
++	unsigned long flags;
++	bool was_armed;
++
++	spin_lock_irqsave(&wa->lock, flags);
++	was_armed = wa->armed;
++	if (was_armed) {
++		wa->armed = false;
++		wa->fired++;
++	}
++	/*
++	 * The match register keeps its value and matches again after the next
++	 * wrap (894 s later): keep the line off until the next arm. (Only when
++	 * an alarm was armed: otherwise the line is off already.)
++	 */
++	if (was_armed)
++		disable_irq_nosync(irq);
++	spin_unlock_irqrestore(&wa->lock, flags);
++
++	if (was_armed)
++		pm_wakeup_event(wa->dev, 0);
++	return IRQ_HANDLED;
++}
++
++static void wa_disarm_locked(struct htcleo_wakealarm *wa)
++{
++	if (wa->armed) {
++		wa->armed = false;
++		disable_irq_nosync(wa->irq);
++	}
++}
++
++static int wa_arm(struct htcleo_wakealarm *wa, u64 ms)
++{
++	unsigned long flags;
++	u64 ticks;
++	u32 now, match;
++
++	if (ms < MIN_MS || ms > MAX_MS)
++		return -ERANGE;
++	ticks = div_u64(ms * wa->hz, 1000);
++	if (ticks > MAX_TICKS)
++		return -ERANGE;
++
++	spin_lock_irqsave(&wa->lock, flags);
++	wa_disarm_locked(wa);
++	now = wa_count(wa);
++	match = now + (u32)ticks;
++	writel(match, wa->base + DGT_MATCH_VAL);
++	wa->armed = true;
++	enable_irq(wa->irq);
++	spin_unlock_irqrestore(&wa->lock, flags);
++	return 0;
++}
++
++static ssize_t wake_after_ms_store(struct device *dev, struct device_attribute *attr,
++				   const char *buf, size_t len)
++{
++	struct htcleo_wakealarm *wa = dev_get_drvdata(dev);
++	unsigned long flags;
++	u64 ms;
++	int ret;
++
++	ret = kstrtou64(buf, 0, &ms);
++	if (ret)
++		return ret;
++
++	if (ms == 0) {
++		spin_lock_irqsave(&wa->lock, flags);
++		wa_disarm_locked(wa);
++		spin_unlock_irqrestore(&wa->lock, flags);
++		return len;
++	}
++	ret = wa_arm(wa, ms);
++	return ret ? ret : len;
++}
++static DEVICE_ATTR_WO(wake_after_ms);
++
++static ssize_t counter_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct htcleo_wakealarm *wa = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%u\n", wa_count(wa));
++}
++static DEVICE_ATTR_RO(counter);
++
++static ssize_t hz_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct htcleo_wakealarm *wa = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%u\n", wa->hz);
++}
++static DEVICE_ATTR_RO(hz);
++
++static ssize_t armed_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct htcleo_wakealarm *wa = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%d\n", READ_ONCE(wa->armed));
++}
++static DEVICE_ATTR_RO(armed);
++
++static ssize_t fired_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct htcleo_wakealarm *wa = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%u\n", READ_ONCE(wa->fired));
++}
++static DEVICE_ATTR_RO(fired);
++
++static struct attribute *wa_attrs[] = {
++	&dev_attr_wake_after_ms.attr,
++	&dev_attr_counter.attr,
++	&dev_attr_hz.attr,
++	&dev_attr_armed.attr,
++	&dev_attr_fired.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(wa);
++
++static int wa_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct htcleo_wakealarm *wa;
++	struct resource *res;
++	int ret;
++
++	wa = devm_kzalloc(dev, sizeof(*wa), GFP_KERNEL);
++	if (!wa)
++		return -ENOMEM;
++	wa->dev = dev;
++	spin_lock_init(&wa->lock);
++
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	if (!res)
++		return -EINVAL;
++	/*
++	 * Not devm_ioremap_resource(): the timer driver and the proc_comm
++	 * driver already map this part of the CSR block without claiming it.
++	 */
++	wa->base = devm_ioremap(dev, res->start, resource_size(res));
++	if (!wa->base)
++		return -ENOMEM;
++
++	if (of_property_read_u32(dev->of_node, "clock-frequency", &wa->hz))
++		wa->hz = DGT_DEFAULT_HZ;
++	if (!wa->hz)
++		return -EINVAL;
++
++	wa->irq = platform_get_irq(pdev, 0);
++	if (wa->irq < 0)
++		return wa->irq;
++
++	/* off until an alarm is armed: the line is not used for anything else */
++	ret = devm_request_irq(dev, wa->irq, wa_irq,
++			       IRQF_TRIGGER_RISING | IRQF_NO_AUTOEN,
++			       "htcleo-wakealarm", wa);
++	if (ret)
++		return dev_err_probe(dev, ret, "cannot take the timer interrupt\n");
++
++	/*
++	 * Wake-up interrupt: during suspend-to-idle it stays on while armed
++	 * (an alarm waits), and stays off otherwise (see wa_irq and wa_arm).
++	 */
++	device_init_wakeup(dev, true);
++	ret = enable_irq_wake(wa->irq);
++	if (ret)
++		dev_warn(dev, "cannot mark the interrupt as a wake-up source: %d\n", ret);
++
++	platform_set_drvdata(pdev, wa);
++	dev_info(dev, "wake-up alarm ready, counter %u Hz, now %u\n", wa->hz, wa_count(wa));
++	return 0;
++}
++
++static const struct of_device_id wa_of_match[] = {
++	{ .compatible = "qcom,qsd8250-wakealarm" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, wa_of_match);
++
++static struct platform_driver wa_driver = {
++	.probe = wa_probe,
++	.driver = {
++		.name = "htcleo-wakealarm",
++		.of_match_table = wa_of_match,
++		.dev_groups = wa_groups,
++		/* the interrupt is requested with devm: a plain unbind is fine, but not needed */
++		.suppress_bind_attrs = true,
++	},
++};
++module_platform_driver(wa_driver);
++
++MODULE_DESCRIPTION("Wake-up alarm on the DG timer match register (QSD8250, HTC HD2)");
++MODULE_LICENSE("GPL");
+--- a/drivers/soc/qcom/Kconfig
++++ b/drivers/soc/qcom/Kconfig
+@@ -286,6 +286,20 @@
+ 	tristate
+ 	select QCOM_SCM
+ 
++config QCOM_HTCLEO_WAKEALARM
++	tristate "Wake-up alarm of the HTC HD2 (QSD8250 DG timer)"
++	depends on ARCH_QCOM && OF
++	default n
++	help
++	  Uses the match register of the free running DG timer as a wake-up
++	  alarm for suspend-to-idle: the phone has no clock chip Linux can
++	  use, so nothing else can end a sleep after a given time. Also gives
++	  a counter that keeps running during the sleep, to measure it.
++	  Does nothing unless its device tree node is switched on.
++
++	  To compile this driver as a module, choose M here: the module will
++	  be called htcleo-wakealarm.
++
+ config QCOM_PBS
+ 	tristate "PBS trigger support for Qualcomm Technologies, Inc. PMICS"
+ 	depends on SPMI
+--- a/drivers/soc/qcom/Makefile
++++ b/drivers/soc/qcom/Makefile
+@@ -28,6 +28,7 @@
+ CFLAGS_smp2p.o := -I$(src)
+ obj-$(CONFIG_QCOM_SMP2P)	+= smp2p.o
+ obj-$(CONFIG_QCOM_SMSM)	+= smsm.o
++obj-$(CONFIG_QCOM_HTCLEO_WAKEALARM)	+= htcleo-wakealarm.o
+ obj-$(CONFIG_QCOM_SOCINFO)	+= socinfo.o
+ obj-$(CONFIG_QCOM_SPM)		+= spm.o
+ obj-$(CONFIG_QCOM_STATS)	+= qcom_stats.o

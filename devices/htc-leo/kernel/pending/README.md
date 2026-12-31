@@ -17,6 +17,18 @@
   must NOT install the udev rule for ModemManager
   (`../../pkg/udev/90-htc-leo-modem.rules.not-installed`).
 
+- `0076-soc-qcom-add-a-wake-up-alarm-for-suspend-to-idle.patch` and
+  `0077-dts-htc-leo-wake-up-alarm-node-disabled.patch`: a wake-up alarm for
+  suspend-to-idle (the match register of the DG timer, interrupt 8, marked as a
+  wake-up interrupt) and the counter that tells how long the phone slept. The
+  phone has no clock chip, so without it nothing ends a sleep but the power key.
+  `CONFIG_QCOM_HTCLEO_WAKEALARM` is `default n` (build it as `=m`), the device
+  tree node is `status = "disabled"`: the patches change nothing until both are
+  switched on. Compiles with gcc 14, `W=1`, no warning; `git apply` passes on the
+  tree with 0010 to 0092; not tried on the phone. Needs 0070 to 0072 for the
+  node's neighbourhood. First test is outside suspend, see
+  `../../POWER.md` section 8, step 6.
+
 Rename a patch written here to the next free number, move it to `../` and add
 it to the APKBUILD sources only after it has been tried on the phone, one
 change per boot.
