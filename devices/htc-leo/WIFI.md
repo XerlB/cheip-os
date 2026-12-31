@@ -5,6 +5,28 @@ to put it on the phone. Everything marked **checked** was read on the running
 phone (kernel 7.1.6) or in the kernel sources of this port in December 2026;
 **believed** means not tried on the hardware.
 
+## Current state (29 December 2026, image 12)
+
+Wi-Fi works once the nvram is on the phone: scan, WPA2 connection to a hotspot,
+ping about 20 ms, a 3 MB transfer in about 2 s. Two things changed after the
+summary below was written:
+
+- Patches 0010, 0011 and 0012 were booted. They did **not** remove the
+  first-start failure (`brcmf_bus_started: failed: -110`): the real cause is
+  still unknown. Loading the driver a second time after boot works, so the
+  service `htc-leo-wifi-reload` (package `cheip-device-htc-leo`) does it once
+  when `wlan0` is missing 45 s after boot; `wlan0` is there about 70 s after
+  power on.
+- The installer works on a release image too: `--root DIR` writes the nvram to
+  the card's mounted root partition (no ssh needed). Over USB it needs the
+  devel image (user `cheip`, known password). See [README.md](README.md).
+
+The made-up MAC address: the script writes `macaddr=` with a random
+locally administered address (bit `0x02` of the first byte set, so it is not a
+maker's address). It prints it; give the same one again with `--mac`.
+The sections below are the working notes of the bring-up; where they say "not
+yet booted" or "do not reload the driver", read the points above first.
+
 ## Summary of 23 December 2026 (image 7, measured on the phone)
 
 1. **The chip, the power sequence, the pins, the clock and the firmware were
@@ -119,7 +141,12 @@ string inside the kernel.
 No nvram, firmware or calibration file is kept in this repository, and
 `tools/htc-leo-wifi-install.sh` never stores one there.
 
-## Install (on the PC, phone plugged in by USB)
+## Install (on the PC)
+
+Two ways: the devel image over USB (the commands below, `--iface`), or, for any
+image, the card in the PC: `htc-leo-wifi-install.sh --root /mnt/hd2root` with
+the card's second partition mounted there (see [README.md](README.md), step 5).
+The release image has no ssh, so only the second way works for it.
 
 Read-only look first, nothing is written:
 
@@ -138,12 +165,12 @@ devices/htc-leo/tools/htc-leo-wifi-install.sh --iface <if>             # writes 
 ```
 
 It writes `/lib/firmware/brcm/brcmfmac4329-sdio.txt` (through ssh and
-`sudo`, password `cheip`) and compares the SHA-256 on both sides. Options:
+`sudo` on the devel image, or `--root` with the card in the PC) and compares the SHA-256 on both sides. Options:
 `--mac auto|keep|AA:BB:CC:DD:EE:FF|random` (default `auto`, see above),
 `--nvram FILE`, `--name brcmfmac4329-sdio.htc,leo.txt`, `--country FR`.
 
-**Roll back:** `ssh cheip@172.16.42.1 'echo cheip | sudo -S rm /lib/firmware/brcm/brcmfmac4329-sdio.txt'`
-and restart. The image is then as before (no Wi-Fi, nothing else changes).
+**Roll back:** delete `/lib/firmware/brcm/brcmfmac4329-sdio.txt` (on the card
+mounted in the PC, or on a devel image with `sudo rm`) and restart. The image is then as before (no Wi-Fi, nothing else changes).
 
 The driver only reads the file when it starts at boot, so **restart the
 phone** after installing. (Unbinding and rebinding the SDIO function might

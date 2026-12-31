@@ -1,11 +1,15 @@
 # HTC HD2: calls, SMS and mobile data (design note, tools, measurements)
 
-Status (29 Dec 2026, branch `agent/modem3`): **the modem answers AT commands
-from user space; the kernel tty driver `htcleo-smd-tty` is written and
-compiles, but is not in the image and has never run on the phone (sections 8 to
-11).** Nothing about telephony is in the image or the kernel yet. What was
-*measured on the phone* is marked "measured". What comes from other people's
-kernels or from reading code is marked "believed".
+Status (30 Dec 2026): **the modem answers AT commands from user space and from
+the kernel module `htcleo_smd_tty`.** Since image 12 the module (patches 0090 to
+0092) is in the image but blacklisted: it is loaded by hand, on purpose (section
+12 has the results: read-only queries, no SIM). There are no calls, SMS or data
+yet, and ModemManager is not allowed to use the port. Two freezes of the whole
+phone happened (after `AT+CFUN?`, and after an RPC call, see
+[AUDIO.md](AUDIO.md)); the cause is unknown. What was *measured on the phone*
+is marked "measured". What comes from other people's kernels or from reading
+code is marked "believed". The text below the "Short version" was written
+before image 12: sections 8 to 11 describe the plan, section 12 what happened.
 
 Short version of this round:
 
