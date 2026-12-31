@@ -2,7 +2,7 @@ maintainer="XerlB <xerlb@users.noreply.github.com>"
 pkgname=device-htc-leo
 pkgdesc="HTC HD2"
 pkgver=5
-pkgrel=4
+pkgrel=5
 url="https://postmarketos.org"
 license="MIT"
 arch="armv7"
@@ -29,6 +29,6 @@ package() {
 
 sha512sums="
 1eda2485be9715c68e7698589acba2b93d37b72ddcda24ec083ceefb340eaa08abb30d45bab4f6a2f3ff540e6afa9f93f5968e9d9d83262b7d39e49ce19cfc55  deviceinfo
-6f8609aea38221310b33bb251f006f9bbfdc2ef619e87b71936f4f01c7cf0f36ce2f4462643751ede3cb70147d80d9c8ce01bcbbc1e4079842c8e0d6c0b01913  kernel-cmdline.conf
-c689426e168d6b34cbb10231c9130baebe75705d692d1b90d909878fd41351eaa1cd169b2faac04b77bf87e5be81643117830e407075e407ebcdf13ecbe1d370  initfs-hook.sh
+ab24933dce87273fd8ff72bad59be21e585bddca3e34e4720b7e2375b741c9f6351503d292025297ea8f5cc000d2ccb116f87f70917843d60927c82f13d6fb1c  kernel-cmdline.conf
+3dfffad31944cc6b5280747e7380f9d0345ecf8582f465855fc7ea876a9f322d2ef044f71c9f5a77d4a0461cbc275b0732c4b6907e28c5a28016b73f40dac18f  initfs-hook.sh
 "

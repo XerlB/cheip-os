@@ -1,8 +1,12 @@
 name: HD2 image
 
-# Builds plain postmarketOS for the HTC HD2 (htc-leo), without the Cheip OS
-# shell yet: the mainline-based kernel and a microSD image with systemd-boot,
-# to be started by the EDK2 UEFI. Nothing here contains HTC files.
+# DEBUG IMAGE, never a release. Builds plain postmarketOS for the HTC HD2
+# (htc-leo), without the Cheip OS shell: the mainline-based kernel and a
+# microSD image with systemd-boot, to be started by the EDK2 UEFI. It carries
+# the debug parts that the Cheip OS image does not have: the initramfs debug
+# shell (telnet on the USB cable, no password), the boot log copied to the
+# card, verbose kernel messages (devices/htc-leo/debug/), and the known
+# throwaway password "pmos". Nothing here contains HTC files.
 # Output: artifact "htc-leo-image".
 on:
   workflow_dispatch:
@@ -11,6 +15,7 @@ on:
     paths:
       - ".github/workflows/htc-leo-image.yml"
       - "devices/htc-leo/device-htc-leo/**"
+      - "devices/htc-leo/debug/**"
       - "devices/htc-leo/kernel/**"
 
 permissions:
@@ -51,6 +56,13 @@ jobs:
           cp devices/htc-leo/kernel/APKBUILD devices/htc-leo/kernel/config-htc-leo.armv7 \
             devices/htc-leo/kernel/*.patch "$APORTS/device/testing/linux-htc-leo/"
           pmbootstrap config device htc-leo || { tail -n 40 "$WORK/log.txt"; exit 1; }
+
+      - name: Debug parts of the device package
+        run: |
+          # the package in git is the release one; this image wants the debug shell
+          D="$APORTS/device/testing/device-htc-leo"
+          cp devices/htc-leo/debug/kernel-cmdline.conf devices/htc-leo/debug/initfs-hook.sh "$D/"
+          pmbootstrap checksum device-htc-leo || { tail -n 40 "$WORK/log.txt"; exit 1; }
 
       - name: Kernel source, from the cache
         id: src
