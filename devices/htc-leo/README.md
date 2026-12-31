@@ -98,6 +98,10 @@ instead.
   dependency, and no over-the-air repository for now.
 - `kernel/pending/`: patches written and built but not tried on the phone yet
   (none for now).
+- `CAMERA.md`: study of the camera (Samsung S5K3E2FX sensor, parallel interface
+  into the VFE block, no firmware needed, no mainline driver; options and the
+  safe first steps to try on the phone). Desk study, nothing tried yet. The
+  tool `tools/camera/i2crd16.c` reads the sensor's model id.
 - `.github/workflows/htc-leo-image.yml` (fork only, not part of a pull
   request): builds plain postmarketOS, artifact `htc-leo-image`: a GPT
   card image with `EFI/BOOT/BOOTARM.EFI` (systemd-boot), the kernel and the

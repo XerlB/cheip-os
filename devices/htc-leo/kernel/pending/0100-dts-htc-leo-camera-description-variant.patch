@@ -1,0 +1,146 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: htc-leo: camera description in a separate device tree (draft)
+
+New device tree qcom-qsd8250-htc-leo-cam.dts: the normal one included
+unchanged, plus the facts the HTC downstream board file and the Samsung
+S5K3E2FX sensor driver give about the camera (sensor on I2C 0x10, reset GPIO
+144, 24 MHz master clock from clock regime 40 on GPIO 15, parallel pixel bus
+GPIO 0..14 in function 1, VFE registers 0xa0f00000, camera pad register
+0xaa500000, interrupt 57). The sensor and VFE nodes are disabled: no driver
+exists for either. Only two clock numbers (40, 41) are added to the clock
+provider. The default device tree is not touched (same file as before).
+
+Checked: preprocessed with the tree's include path and compiled with dtc, on
+top of the device tree patches of the APKBUILD. Not booted; written for
+devices/htc-leo/CAMERA.md.
+---
+diff --git a/arch/arm/boot/dts/qcom/Makefile b/arch/arm/boot/dts/qcom/Makefile
+index 94e282e..23b9656 100644
+--- a/arch/arm/boot/dts/qcom/Makefile
++++ b/arch/arm/boot/dts/qcom/Makefile
+@@ -59,6 +59,7 @@ dtb-$(CONFIG_ARCH_QCOM) += \
+ 	qcom-qsd8250-htc-leo.dtb \
+ 	qcom-qsd8250-htc-leo-bt.dtb \
+ 	qcom-qsd8250-htc-leo-btuart.dtb \
++	qcom-qsd8250-htc-leo-cam.dtb \
+ 	qcom-qsd8250-htc-passion.dtb \
+ 	qcom-sdx55-mtp.dtb \
+ 	qcom-sdx55-t55.dtb \
+diff --git a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo-cam.dts b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo-cam.dts
+new file mode 100644
+index 0000000..691ce97
+--- /dev/null
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo-cam.dts
+@@ -0,0 +1,112 @@
++// SPDX-License-Identifier: BSD-3-Clause
++/*
++ * HTC HD2 with the camera described (draft, nothing in it is switched on).
++ *
++ * The normal device tree is included unchanged. This file only adds what the
++ * HTC downstream board file (board-htcleo.c) and the Samsung sensor driver of
++ * the same tree say about the camera. There is no driver yet for the sensor
++ * or for the camera interface (VFE): see devices/htc-leo/CAMERA.md. Every new
++ * node is disabled, so booting this file behaves like the normal one, except
++ * that two more clock numbers are registered (see below).
++ *
++ *   - sensor Samsung S5K3E2FX (5 MP Bayer, the autofocus motor is driven by
++ *     the sensor chip itself), I2C 0x10 (0x20 >> 1) on the touch screen bus,
++ *     16-bit register addresses, model id 0x3E2F at register 0x0000;
++ *   - reset: GPIO 144, high = running, low = held in reset;
++ *   - master clock: 24 MHz, made by the clock regime the downstream tree calls
++ *     "vfe_mdc_clk" (number 40 in the UEFI clock table), output on GPIO 15;
++ *   - pixel bus: parallel (no MIPI on this chip): GPIO 0..11 data, 12 pixel
++ *     clock, 13 line sync, 14 frame sync, TLMM function 1 on all of them
++ *     (downstream camera_on_gpio_table: pull-up, 2 mA, 16 mA for the pixel
++ *     clock, 8 mA for the master clock);
++ *   - the VFE: registers at 0xa0f00000 and the camera pad register at the
++ *     start of the MDC block 0xaa500000 (1 MB each downstream), interrupt
++ *     INT_VFE = 32 + 25 = 57 in the QSD8x50 table.
++ *
++ * Not known, so not written: the sensor supply rails (the downstream board
++ * file switches none), the VFE clock numbers (41 is from the UEFI table, the
++ * MDC and AXI ones are doubtful, 53 is the USB core clock here), which data
++ * lines carry the 8 or 10 bits in use, sync and pixel clock polarities, and
++ * the rotation of the module.
++ */
++
++#include "qcom-qsd8250-htc-leo.dts"
++
++&qsd8250_clk {
++	/*
++	 * The list of the normal device tree plus 40 (index 11, camera master
++	 * clock) and 41 (index 12, VFE). Registering them only adds two clock
++	 * objects; nothing enables them until a driver asks.
++	 */
++	qcom,clk-ids = <9 67 16 36 37 52 78 80 53 66 17 40 41>;
++};
++
++&gpio {
++	cam_default: cam-default {
++		data-sync-pins {
++			pins = "gpio0", "gpio1", "gpio2", "gpio3", "gpio4", "gpio5",
++			       "gpio6", "gpio7", "gpio8", "gpio9", "gpio10", "gpio11",
++			       "gpio13", "gpio14";
++			function = "func1";
++			bias-pull-up;
++			drive-strength = <2>;
++		};
++
++		pclk-pin {
++			pins = "gpio12";
++			function = "func1";
++			bias-pull-up;
++			drive-strength = <16>;
++		};
++
++		mclk-pin {
++			pins = "gpio15";
++			function = "func1";
++			bias-pull-up;
++			drive-strength = <8>;
++		};
++	};
++};
++
++&soc {
++	vfe: camera-interface@a0f00000 {
++		compatible = "qcom,qsd8250-vfe";
++		reg = <0xa0f00000 0x00100000>, <0xaa500000 0x00100000>;
++		reg-names = "vfe", "mdc";
++		interrupt-parent = <&intc>;
++		interrupts = <57>; /* INT_VFE */
++		status = "disabled";
++
++		port {
++			vfe_in: endpoint {
++				remote-endpoint = <&sensor_out>;
++				bus-type = <5>; /* V4L2_MBUS_PARALLEL */
++			};
++		};
++	};
++};
++
++&i2c0 {
++	camera@10 {
++		compatible = "samsung,s5k3e2fx";
++		reg = <0x10>;
++		status = "disabled";
++
++		clocks = <&qsd8250_clk 11>;
++		clock-frequency = <24000000>;
++		reset-gpios = <&gpio 144 GPIO_ACTIVE_LOW>;
++
++		pinctrl-names = "default";
++		pinctrl-0 = <&cam_default>;
++
++		orientation = <1>;	/* V4L2_CAMERA_ORIENTATION_BACK */
++		rotation = <0>;		/* not measured */
++
++		port {
++			sensor_out: endpoint {
++				remote-endpoint = <&vfe_in>;
++				bus-type = <5>; /* V4L2_MBUS_PARALLEL */
++			};
++		};
++	};
++};
