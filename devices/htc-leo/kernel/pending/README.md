@@ -60,13 +60,8 @@ Rename a patch written here to the next free number, move it to `../` and add
 it to the APKBUILD sources only after it has been tried on the phone, one
 change per boot.
 
-- `0013-brcmfmac-poll-the-dongle-while-a-control-frame-is-in-flight.patch`
-  and `0014-dts-htc-leo-wifi-sdio-cmd-pad-8ma-and-longer-power-on-delay.patch`:
-  the Wi-Fi first-start analysis of 31 December (see `../../WIFI.md`, section
-  "Why the first start fails"). 0013 polls the dongle while a control frame
-  is in flight and waits for the backplane clock by polling; two module
-  parameters (`ctl_poll_ms`, `ht_pend`) give back the stock behaviour. It
-  compiled for armv7 (phone config, gcc 15, W=1, no warning); 0014 passes
-  `dtc` together with the whole device-tree chain. Neither was run on the
-  phone. Both apply on the pristine tree in the number order. Move them to
-  `../` and add them to the APKBUILD (with `sha512sum`) once tried.
+
+- `0014-dts-htc-leo-wifi-sdio-cmd-pad-8ma-and-longer-power-on-delay.patch`:
+  the SDIO command pad at 8 mA (as the downstream board code) and a longer
+  power-on delay for the Wi-Fi chip. Not thought to be the cause of the first
+  start failure (see `../../WIFI.md`); `0013` (now in the patch chain) is.
