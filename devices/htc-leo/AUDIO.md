@@ -82,7 +82,9 @@ Tool: `tools/rpcprobe.c` (user space, same library as `smdat`/`smdd`; opens
   printed the frame it sent, then ping still answered but sshd stopped
   answering and did not come back in 3 minutes (same signature as the freeze
   after `AT+CFUN?` on the AT channel). Hard reset needed. Do not repeat this
-  call. Open question: is the destination address (pid 0, cid 1 from the
+  call. `FREEZE.md` section 4: that frame had no pacmark (the 4 bytes the router
+  puts in front of an RPC message), so it was not a valid call; `rpcprobe` is
+  fixed, and only `FREEZE.md` section 8 says how to repeat it safely. Open question: is the destination address (pid 0, cid 1 from the
   announcement) right, and is the freeze caused by what the modem does next
   rather than by the call itself.
 
