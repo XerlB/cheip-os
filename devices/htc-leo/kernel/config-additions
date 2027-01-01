@@ -75,6 +75,8 @@ CONFIG_BRCMDBG=y
 CONFIG_HTCLEO_MICROP_SENSORS=m
 # SMD AT channel of the modem (patches 0091, 0092); module, loaded by hand
 CONFIG_HTCLEO_SMD_TTY=m
+# wake-up alarm for suspend-to-idle (patches 0076, 0077); module, loaded by hand
+CONFIG_QCOM_HTCLEO_WAKEALARM=m
 CONFIG_PM_DEBUG=y
 
 # Bluetooth driver for the BCM4329 as modules (hci_uart.ko, btbcm.ko). Built in,

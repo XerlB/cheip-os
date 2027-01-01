@@ -1,9 +1,9 @@
 From: XerlB <xerlb@users.noreply.github.com>
-Subject: [PATCH] dts: htc-leo: wake-up alarm node (disabled)
+Subject: [PATCH] dts: htc-leo: wake-up alarm node
 
 The DG timer match register and its interrupt for the wake-up alarm driver
-of the previous patch. status = disabled: nothing changes until it is
-switched to okay on purpose.
+of the previous patch. status = okay: nothing happens until the module
+htcleo-wakealarm is loaded by hand.
 ---
 --- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
 +++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
@@ -22,7 +22,7 @@ switched to okay on purpose.
 +		interrupt-parent = <&intc>;
 +		interrupts = <8>;
 +		clock-frequency = <4800000>;
-+		status = "disabled";
++		status = "okay";
 +	};
 +
  	reserved-memory {

@@ -2,6 +2,8 @@
 
 (0091 and 0092, the modem tty driver, were tried on image 12 and moved to `../`.)
 
+**Image 16 (1 Jan 2027) took 0076, 0077 (wake-up alarm, module, node on), 0083 (VIC fix for the MDP interrupt), 0084 (mdp3 diagnostics), 0085 and 0086 (SD clock kept on) out of this folder, before being tried: the freeze study showed the SD clock path is the cause, and every card write costs the owner a round. Each has an observable in `../../README.md` test list; if one misbehaves, move it back. The descriptions below still apply.**
+
 - `0075-bluetooth-hci_bcm-bcm4329-no-early-baudrate.patch`: stops the line
   discipline from sending the baud command before the HCI reset for the
   BCM4329. Applies on the pristine tree; not tried. Only needed if the first

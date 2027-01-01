@@ -3,7 +3,7 @@ maintainer="XerlB <xerlb@users.noreply.github.com>"
 _flavor="htc-leo"
 pkgname=linux-htc-leo
 pkgver=7.1.6
-pkgrel=14
+pkgrel=15
 # branch winceclocks: clocks through PCOM_CLK_REGIME_SEC_* (the modem of this phone
 # refuses PCOM_CLKCTL_RPC_ENABLE), 7 commits after 17e4827
 _commit="1bf29457e869449cdf1aa111d6f1100259881cc3"
@@ -65,8 +65,14 @@ source="
 	0072-dts-htc-leo-power-key-wakeup-and-sd-keep-power.patch
 	0073-clk-qsd8250-quiet-clock-enable-disable-log.patch
 	0074-clk-qsd8250-set-the-uart1dm-rate-with-sel-speed.patch
+	0076-soc-qcom-add-a-wake-up-alarm-for-suspend-to-idle.patch
+	0077-dts-htc-leo-wake-up-alarm-node.patch
 	0080-drm-tiny-add-htcleo-mdp3-display-driver.patch
 	0081-dts-htc-leo-mdp-node.patch
+	0083-irqchip-msm-vic-enable-interrupts-that-are-not-in-irq-mapping.patch
+	0084-drm-tiny-htcleo-mdp3-vsync-diagnostics-and-timer-fallback.patch
+	0085-mmc-mmci-check-the-clock-at-runtime-resume-keep-clock-on-option.patch
+	0086-dts-htc-leo-sd-card-clock-stays-on.patch
 	0090-mfd-msm-proc_comm-give-up-after-2s.patch
 	0091-tty-add-the-htcleo-smd-tty-modem-at-channel-driver.patch
 	0092-dts-htc-leo-smd-tty-node.patch
@@ -100,7 +106,7 @@ package() {
 
 sha512sums="
 9eca506489b104b6a97a7168ad6cc6ff2e92fe1030537ae87f50ff016725b91cba4e68a19d5e3c070a070ab0c97057bfd30c24d827a959cbd84a9fe8059a8e39  linux-htc-leo-1bf29457e869449cdf1aa111d6f1100259881cc3.tar.gz
-bc02180ba084bb69f8e41c1484d93681fe2d7848d451e0e6a366d3b15f9c03a0156d9e9633885f5a9ab9d916fc6bb682685d491756d29b7c35ee51342b406c7c  config-htc-leo.armv7
+54fcfd76d6eda7cb22aea224f636d8cf67d7107929daa7ee3d1a07332552e9edc6b5eb61e614b19dd5e2e8bf2ff66d8d236330524634ba15d1d120e5325059f4  config-htc-leo.armv7
 f842ec47180d59943503704c837f013f43c4d83430331bc308ed88e5a9df0e9f870574e1728d7b0ac7635dfbd6889d80274e9cd9a6288994cfa8f9a0caf5a7f2  0001-usb-chipidea-msm-qsd8250-force-session-valid.patch
 d664d94aa871c0e7792d1d61d79f094b37801b36047172cd22abe450ff549d7f8e1cd477c6544ad848e906a7fd0487ad635d4d62ddeafbc2720728ffe18f36ac  0002-dts-htc-leo-usb-clock-and-key-matrix.patch
 147c0e57d9efe0f553fad3ad80003c69700754a92f32d0beacc19d645c0bf75d61480ee80c8e40fdd89acbdf0d7cc925d12bf0c11e6776c29970a0e50a6cb97e  0003-input-touchscreen-add-htc-leo-touchscreen-driver.patch
@@ -129,8 +135,14 @@ f3cd06b452e8337fe6bc9946fed04008d5441a445715f62eac71b0893be79f25038c0b00fbc0261e
 309f0ef1e10a52caaf35bca501f30f365caeeb3273aacea5d5d167019f0bbaf7abb3480c7cc5b38765fe9379b595fa0619154d090c743e2dcbcea5a383e4ec18  0072-dts-htc-leo-power-key-wakeup-and-sd-keep-power.patch
 1bb4c2ccfb2105baa0caacd70272c021e86ff79c28924c34384a55e92eae6766dedd94c240aec527464cb941bf2e49a82b598c139b9517bd692e22f426a700d4  0073-clk-qsd8250-quiet-clock-enable-disable-log.patch
 d37c0f7b539a2e2c5960402f591e7340650aab9f7d878869ea6e53368098afa2077f775dd3c3bfeacf9be572a683cc0a3fc42a7c6b6bec1e9acb5c55e89fe6a5  0074-clk-qsd8250-set-the-uart1dm-rate-with-sel-speed.patch
+13b3fb35bd2244bdc9755aacbb2fab5b4b4505e8580d709998d7e384df0d026d0a31a3fc5d8ad32a7c295cdbf47f7be2187fd9902447fef55a2a38433c732599  0076-soc-qcom-add-a-wake-up-alarm-for-suspend-to-idle.patch
+d3b4e5bfb087461d5f7641c9e5c4e8e4778eaac02006fdf14d91c5ae0600bf24a942b4b101305bbe11c08238823fc75486c1e7264d0c8c3e2c5d9e626b09112d  0077-dts-htc-leo-wake-up-alarm-node.patch
 7442932a22e90233b3d5ed00b80963e7ede95e48340331bdb3ede70c4dcc9d9781f2043fbe96532a35fe286f75a16e65980d14d1493171e8107f2b4ed741cb26  0080-drm-tiny-add-htcleo-mdp3-display-driver.patch
 3fcbc87ed6e0a97d16a77775f8837a39d1d92d892d31b1d0295988e13fc9439b1d653a69aea028589c4fb5b9dbafcc43491f0f857973d7754ae3dfd79914a5e4  0081-dts-htc-leo-mdp-node.patch
+968182ee7ae35b3abb10d03723d62a1a7fc01486a477901626c74146adb9899449069809f80655932ade36d1b1d6e0abbe39efb620ede46f3fe76d71c5c7b514  0083-irqchip-msm-vic-enable-interrupts-that-are-not-in-irq-mapping.patch
+72f7526361c54bd4aaa4f7af2376d3df90171ddaa6b74c101cfe75e8435c8d31598e7315a22d814d1ed1954cac0c11b8fed6022abd973d027d08563a89a03fa2  0084-drm-tiny-htcleo-mdp3-vsync-diagnostics-and-timer-fallback.patch
+42d532f4a948680a9368c5406bdcd19fa05eca7613f1b82f073617b7bd863683647759660e1d171eea2e2e39d3edb4a0e7ac87b3052112683ed969d2f2bf4702  0085-mmc-mmci-check-the-clock-at-runtime-resume-keep-clock-on-option.patch
+a150b8e666fc2a2904aa8b33a197f08b15b4ee29b65d732a39cb0d4d606f302b8839b1c152398d34eab2feed0fc4ff630608d7d9e87c952ba0c95d65ab750e21  0086-dts-htc-leo-sd-card-clock-stays-on.patch
 70731fc3e56e73909b920130f8dde5decc1e4c88eff8f60cad04ce7f387a2390c2804bcb8fb382810cbe42563838528d0207d1ba64677e6a409a44e60d66c825  0090-mfd-msm-proc_comm-give-up-after-2s.patch
 252445e8faf65d36e50b9c3bd1c8419f76a36b0a6341917443678aa9920c0dc1f4569582407b65675f3142514ccc0be4b4422b0fa4674847e0310b8c76018c63  0091-tty-add-the-htcleo-smd-tty-modem-at-channel-driver.patch
 f3bd82897e6d3552e5cf17705e189873524181d04e0b8ac8f0bde55d01f0272782c8f859a6efc939539e4c3f83f745f2394d38c7f017c5c6c1486ee1bc47cfb9  0092-dts-htc-leo-smd-tty-node.patch
