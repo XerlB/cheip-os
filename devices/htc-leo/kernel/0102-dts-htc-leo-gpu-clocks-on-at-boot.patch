@@ -1,0 +1,28 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: htc-leo: GPU clocks 55 and 56 on at boot (GPU.md step 5)
+
+Marks the GPU clock regimes (55 IMEM, 56 GRP) critical: the clock framework
+turns them on at boot and never off (same mechanism as the MDP clock 9, patch
+0007). Step 5 of the GPU plan: nothing else is enabled, the GPU node stays
+disabled. What to look at on the phone: GLBL_CLK_ENA (0xa8600000) bit 3 set,
+kernel lines "Registering clock ID 55/56" and no "modem did not answer".
+If the modem refuses or hangs on the first use of regimes 55 and 56, remove
+this patch (patch 0100 alone changes nothing at run time).
+---
+diff --git a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+index 05a4d3d..6ca13e1 100644
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -258,8 +258,10 @@
+ 	&qsd8250_clk {
+ 		status = "okay";
+     	qcom,clk-ids = <9 67 16 36 37 52 78 80 53 66 17 55 56>; // 0 1 2 3 4 5 6 7 8 9=SDC1 card 10=SDC1 bus 11=IMEM 12=GRP (GPU)
+-		/* 9 is the MDP (display) clock: the i2c driver also takes it, never let it be switched off */
+-		qcom,critical-clk-ids = <9>;
++		/* 9 is the MDP (display) clock: the i2c driver also takes it, never let it be switched off.
++		 * 55 and 56 (GPU IMEM and GRP): switched on at boot, never off, so the GPU clocks are
++		 * there before the msm driver probes (GPU.md step 5). Remove again if they do not work. */
++		qcom,critical-clk-ids = <9 55 56>;
+ 	};
+ 
+ 	/*
