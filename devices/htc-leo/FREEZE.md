@@ -369,5 +369,20 @@ the kernel `pm_runtime_forbid` / a clock left enabled in the host probe. Then
 repeat step 8 on its own boot: if the heartbeat stays clean and only the AT
 answer is missing, the chain is cut.
 
+**With the SD host kept on (`power/control=on`, set by hand 15 s after boot),
+the same step 8 no longer freezes the phone**: `AT+CFUN?` still gets no answer
+and the modem still stops serving proc_comm (`mdm[... 00000000]`, flag
+`MODEM-RESET!`, SMSM word 0x08010029 to 0x08010069), but the heartbeat stays
+clean, `blk=0`, `psi_io` under 1 %, ssh keeps working. Fix shipped as
+`pkg/91-htc-leo-sd-on.rules` (pkgrel 12).
+
+**A plain `reboot` does not finish once the modem is silent.** It was run on
+that boot 10 minutes after the query: the network went away at once, the phone
+never came back (6 minutes waited, USB gadget gone from the network, no ping),
+a hard reset (power key) was needed. So the restart path also goes through the
+modem (proc_comm). Consequence for the tests: after any step that silences the
+modem, do not `reboot`; ask for the power-key reset, and never run such a step
+without the user being near.
+
 Log of this run: not kept in git (it holds nothing secret, but it is 4 MB of
 heartbeats); the lines above are the whole story.
