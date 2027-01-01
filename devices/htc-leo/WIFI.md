@@ -392,3 +392,18 @@ fails) printed the banner and `Failed to init wireless side, err: 21`.
 Modules were built out of tree against the phone's own `/proc/config.gz`
 with gcc 15 (see the port notes); the debug patch is not kept in the
 repository.
+
+## Result of patch 0013 on the phone (1 Jan 2027, image 15)
+
+With the reload service switched off (runlevel link removed), five cold boots
+in a row (first one not counted: it was the old boot): `wlan0` present at the
+first load every time, no `HT Avail timeout`, no `resumed on timeout`. The
+kernel log shows the reason: `brcmf_sdio_ctl_poll: no control answer after 50
+ms (clkstate 0, oob irq enabled 1, interrupts so far 1): asking the dongle` and
+`control answer found after 1 poll(s): the out-of-band interrupt did not come
+in time`. So the dongle does answer; it is the host-wake interrupt that is lost
+(it counted one interrupt in total), and the driver now reads the answer
+itself. The hypothesis of the trace (idle watchdog puts the bus to sleep while
+the command is in flight) is consistent with it. A scan lists neighbouring
+networks. Not tested yet: a connection over many hours, and why the out-of-band
+interrupt does not arrive (pin or level; the real fix would be there).
