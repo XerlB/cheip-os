@@ -26,7 +26,7 @@ units.
 | Power, volume, call, home, back, windows keys | done | | |
 | Key backlight, flash LED | done | the torch may drive the flash pin at full current: use it for seconds only | [BLUETOOTH-GPS-CAMERA.md](BLUETOOTH-GPS-CAMERA.md) section 3 |
 | Touch screen | done | one and two fingers, `htcleo-ts` driver | patch 0003 |
-| Screen | partly | shows the framebuffer the UEFI leaves (simpledrm). The MDP clock is kept on (patch 0007). No vsync, no rotation, no display driver: `htcleo-mdp3` is a read-only test module and its frame interrupt never arrives | |
+| Screen | partly | shows the framebuffer the UEFI leaves (simpledrm). The MDP clock is kept on (patch 0007). The vsync interrupt works since image 16 (about 58 per second, patch 0083); no rotation, no display driver yet: `htcleo-mdp3` mode 2 is untested | |
 | LCD backlight | done | microp chip, 10 levels, real screen-off | patches 0008, 0009 |
 | GPU (Adreno 200) | not done | nothing wires `drm/msm` to this SoC; the shell draws on the CPU, about 12 frames per second full screen | |
 | Vibrator | done | checked in December, before the image work; check it again on the release image | |
@@ -36,7 +36,7 @@ units.
 | Bluetooth (BCM4329) | partly | `hci0` at boot, scan, pairing with a phone worked. Needs a firmware file that is **not** in git. No audio profile, no data, the chip address is made up | [BLUETOOTH-GPS-CAMERA.md](BLUETOOTH-GPS-CAMERA.md) section 1 |
 | Sensors (accelerometer, light, proximity) | partly | the module `htcleo_microp_sensors` reads all three; it is blacklisted and loaded by hand; the mount matrix is a guess | patches 0050 to 0052 |
 | CPU idle | partly | a WFI idle driver with counters; no frequency scaling (the CPU already runs at 998 MHz) | patches 0070, 0071 |
-| Suspend | not done | the freezer, device and platform steps of the test ladder passed (5 s suspend-to-idle with `pm_test`); a real suspend was never tried; the wake-up alarm module comes with image 16 | |
+| Suspend | not done | the freezer, device and platform steps of the test ladder passed (5 s suspend-to-idle with `pm_test`); a real suspend was never tried; a real suspend-to-idle works and the power key wakes it (1 Jan 2027); the wake-up alarm had a bug, fixed in image 17 | |
 | Modem: AT commands | partly | the AT channel answers from user space and from the module `htcleo_smd_tty` (blacklisted, loaded by hand). Queries were read-only, with no SIM. Two freezes happened (see known problems) | [TELEPHONY.md](TELEPHONY.md) |
 | Calls, SMS, mobile data | not done | needs a SIM test, ModemManager, and voice audio | [TELEPHONY.md](TELEPHONY.md) |
 | Audio | not done | design notes only; the RPC probe froze the phone once | [AUDIO.md](AUDIO.md) |

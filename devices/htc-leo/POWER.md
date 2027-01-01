@@ -481,3 +481,27 @@ Public kernel sources read for this note (Code Aurora, `android-msm-2.6.35`,
 `kernel/0070..0073`, the shell files named in section 6, and the notes of the
 older project kept outside git (`work/ref/akprof_status.md`,
 `akprof_dmesg-ics-working.txt`, `board-htcleo.c`).
+
+## 12. Results on the phone (1 Jan 2027, images 15 and 16)
+
+- `pm_test platform` with `freeze`: passes (5 s), modem and disk unharmed.
+- Wake-up alarm module (image 16): `hz` 4800000, the counter advances
+  9 632 632 in 2.0 s, and an alarm of 2 s fires (interrupt 8 count 1).
+- **First real suspend-to-idle** (`echo freeze > /sys/power/state`, 30 s alarm):
+  the phone went to sleep (USB gone), the counter kept running through the
+  sleep (it crossed a 32 bit wrap and matched the 1775 s elapsed), and a short
+  press of the power key woke it at once: screen on, shell back, ssh back,
+  modem and Wi-Fi state unchanged. `suspend_stats`: success 1, fail 0.
+  After the wake: `mmc1: error -110 doing runtime resume` (the known line, the
+  card layer; the root file system kept working) and one `i2c bus error
+  0x43c8` at suspend, also known.
+- **The alarm did not wake it.** Cause found in the log: the second alarm
+  fired at once, at the moment of arming (`wakeup_sources` last change equals
+  the suspend entry time, `fired` 2), because the first test had left an edge
+  pending in the VIC, delivered as soon as the line was enabled again. The
+  driver then counted it as the alarm and disarmed itself; the suspend had no
+  alarm. Fix (patch 0076, image 17): the handler only accepts the interrupt
+  when the counter has really gone `ticks` past the arming value.
+- `cpuidle` shows `s2idle usage=0` for the only state (WFI has no s2idle
+  callback): the core uses the default idle call. The sleep is a plain WFI with
+  user space frozen, not a power collapse. Its power draw was not measured.

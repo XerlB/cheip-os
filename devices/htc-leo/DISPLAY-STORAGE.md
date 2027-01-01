@@ -460,3 +460,24 @@ phone twice); force `pm_test`/suspend on this card until E2 is understood.
   (271 s read-only event), `WIFI.md`, memory notes of 18-29 December.
 - Patch files: `kernel/pending/0082` to `0086`, script
   `tools/htc-leo-dtb-add-mdp-irq.sh`.
+
+## 13. Results on the phone (1 Jan 2027, image 16)
+
+- **MDP vsync: confirmed and fixed by patch 0083.** Before: VIC enable word
+  `0x0f000280` (bit 19 off), raw status bit 19 off, `INTR_STATUS 0x0001c000`.
+  With image 16 and `modprobe htcleo-mdp3 mode=1`: VIC `0x0f080280` (bit 19
+  on), interrupt 19 counts 59 in the first second and 175 in three seconds
+  (about 58 per second), every one ours (`handler runs 237, not ours 0`). The
+  `probe` file without interrupt: bit 15 sets every 17 223 us, bit 14 every
+  16 600 to 17 223 us, no timeout: a once per frame pulse of about 58 Hz.
+  No storm, heartbeat clean, `mode 2` (DRM driver) still to try.
+- **SD card `-110` at boot.** Each plain reboot of image 16 printed `mmc1:
+  error -110 whilst initialising SD card` at 2.2 s in 4 of 5 cold boots (1 of 4
+  on image 15, 0 on the very first boot of each card); the retry always worked
+  in the same 60 ms and the system came up every time. So it is the first
+  attempt of the card initialisation after a reboot with the card already
+  powered. Patches 0085 and 0086 (clock kept on) do not change this.
+- **System suspend** (see POWER.md section 12): the same `mmc1: error -110
+  doing runtime resume` line appears after a resume; the disk stayed usable.
+- **Freezes** (FREEZE.md section 10): the root cause is the SD host clock call
+  to the modem; `power/control=on` (udev rule) cuts the chain.
