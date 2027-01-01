@@ -505,3 +505,24 @@ older project kept outside git (`work/ref/akprof_status.md`,
 - `cpuidle` shows `s2idle usage=0` for the only state (WFI has no s2idle
   callback): the core uses the default idle call. The sleep is a plain WFI with
   user space frozen, not a power collapse. Its power draw was not measured.
+
+### Image 17 (1 Jan 2027): alarm and helper
+
+- Two alarms in a row (1.5 s each) now behave: the second stays armed until its
+  time (`armed=1` 0.3 s after arming, `fired` 2 after it passed).
+- **Suspend-to-idle with the alarm works without anybody touching the phone:**
+  `echo 30000 > wake_after_ms; echo freeze > /sys/power/state` slept 30.1 s by
+  the kernel log (`suspend entry` 129.71, `Restarting tasks` 159.85), 32.0 s by
+  the driver counter (153 733 846 ticks at 4.8 MHz, includes the few seconds of
+  the script), woke by itself, ssh back after 35 s, Wi-Fi and modem untouched.
+- `cheip-sleep 120` by hand (helper copied to `/run`, `sleep-plugged` touched,
+  screen blanked with `bl_power 4`): slept 120 s, alarm fired once, helper exit
+  0, log line "awake after about 121 s (alarm fired 1, status 0)". **Bug found:**
+  the date jumped 243 s instead of about 125 s, because the kernel already
+  counts the sleep (clock source `dg_timer` keeps running; the first test had
+  shown +1776 s for 1775 s asleep) and the helper added the same seconds again
+  with `htc-leo-clock advance`. The helper now only saves the date. The
+  `advance` command of `htc-leo-clock` stays for other uses.
+- Not measured: the power draw in sleep. It needs the phone on battery with no
+  cable, so no ssh; the owner has to read the battery level (or `current_now`
+  on the screen) before and after a known sleep.

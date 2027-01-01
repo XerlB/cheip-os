@@ -16,10 +16,10 @@
 #   driver (kernel/pending/0076). Without it this helper refuses to sleep
 #   (the shell would miss its alarms), unless the file
 #   /var/lib/cheip/sleep-no-alarm exists (testing: only a key press wakes it).
-# - the kernel does not count the time spent asleep (no clock source that runs
-#   during suspend is declared), so the helper measures it with the driver's
-#   free running counter, in slices of at most 10 minutes (the counter wraps
-#   after 894 s), and adds it to the clock with htc-leo-clock.
+# - the kernel counts the time spent asleep by itself (dg_timer does not stop);
+#   the helper measures it with the driver's free running counter, in slices of
+#   at most 10 minutes (the counter wraps after 894 s), only for its log and
+#   to know whether the alarm or something else ended the sleep.
 # - wake sources today: the power key (kernel patch 0072) and the alarm.
 #   NOT the USB cable, NOT the modem (no calls or messages while asleep).
 #
@@ -122,8 +122,11 @@ while :; do
 		echo 0 > "$WA/wake_after_ms"
 		fired=$(( $(cat "$WA/fired") - fired0 ))
 		slept=$(( $(ticks "$c0" "$c1") / hz ))
-		# the kernel clock stood still while asleep: give those seconds back
-		[ "$slept" -le "$((SLICE + 60))" ] && [ -x "$CLOCK" ] && "$CLOCK" advance "$slept"
+		# The kernel clock does NOT stand still: the clock source (dg_timer) keeps
+		# counting and the kernel adds the sleep to the date (measured 1 Jan 2027:
+		# 120 s asleep, date +120 s). Adding it again here doubled it. Only
+		# save the date for the next boot.
+		[ -x "$CLOCK" ] && "$CLOCK" save
 	fi
 	total=$((total + slept))
 	remaining=$((remaining - slice))
