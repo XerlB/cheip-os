@@ -3,7 +3,7 @@
 maintainer="XerlB <xerlb@users.noreply.github.com>"
 pkgname=cheip-device-htc-leo
 pkgver=0.1
-pkgrel=11
+pkgrel=12
 pkgdesc="Cheip OS: HTC HD2 (htc-leo) device settings"
 url="https://github.com/cheipstudio-cmyk/cheip-os"
 arch="noarch"
@@ -11,7 +11,7 @@ license="GPL-3.0-or-later"
 depends="cheip-shell postmarketos-ui-cheip linux-firmware-brcm"
 install="$pkgname.post-install"
 options="!check"
-source="shell.env prefs.default modprobe-htc-leo.conf htc-leo-wifi-reload.initd modules-load-htc-leo-bt.conf sysctl-htc-leo-freeze-debug.conf htc-leo-clock htc-leo-clock.initd"
+source="shell.env prefs.default modprobe-htc-leo.conf htc-leo-wifi-reload.initd modules-load-htc-leo-bt.conf sysctl-htc-leo-freeze-debug.conf htc-leo-clock htc-leo-clock.initd 91-htc-leo-sd-on.rules"
 
 package() {
 	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
@@ -32,6 +32,8 @@ package() {
 	install -Dm644 "$srcdir"/sysctl-htc-leo-freeze-debug.conf "$pkgdir"/usr/share/cheip/htc-leo/sysctl-freeze-debug.conf
 	# No clock chip for Linux: the date is kept in a file (see POWER.md section 5).
 	# Boot runlevel, so the time is back before the network and the shell start
+	# root disk host never runtime-suspends (FREEZE.md section 10)
+	install -Dm644 "$srcdir"/91-htc-leo-sd-on.rules "$pkgdir"/usr/lib/udev/rules.d/91-htc-leo-sd-on.rules
 	install -Dm755 "$srcdir"/htc-leo-clock "$pkgdir"/usr/libexec/cheip/htc-leo-clock
 	install -Dm755 "$srcdir"/htc-leo-clock.initd "$pkgdir"/etc/init.d/htc-leo-clock
 	mkdir -p "$pkgdir"/etc/runlevels/boot

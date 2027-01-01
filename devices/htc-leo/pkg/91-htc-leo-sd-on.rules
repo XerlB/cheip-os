@@ -1,0 +1,11 @@
+# HTC HD2: never let the SD card host (the root disk) runtime-suspend.
+#
+# Each runtime resume of the host switches the card clocks (modem clock ids 16
+# and 67) through a proc_comm call to the modem. When the modem does not answer
+# (it stops answering after some AT or RPC calls, and maybe by itself), the
+# call times out, the clock stays off and every read of the root disk hangs:
+# ping answers, ssh gives no banner. Keeping the host "on" means the clocks
+# are never switched after the first start. Measured in devices/htc-leo/FREEZE.md
+# section 10: with this setting AT+CFUN? still silences the modem, but the phone
+# keeps running from its disk.
+ACTION=="add|bind", SUBSYSTEM=="amba", KERNEL=="a0400000.mmc", ATTR{power/control}="on"
