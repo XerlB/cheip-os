@@ -3,7 +3,7 @@ maintainer="XerlB <xerlb@users.noreply.github.com>"
 _flavor="htc-leo"
 pkgname=linux-htc-leo
 pkgver=7.1.6
-pkgrel=15
+pkgrel=16
 # branch winceclocks: clocks through PCOM_CLK_REGIME_SEC_* (the modem of this phone
 # refuses PCOM_CLKCTL_RPC_ENABLE), 7 commits after 17e4827
 _commit="1bf29457e869449cdf1aa111d6f1100259881cc3"
@@ -135,7 +135,7 @@ f3cd06b452e8337fe6bc9946fed04008d5441a445715f62eac71b0893be79f25038c0b00fbc0261e
 309f0ef1e10a52caaf35bca501f30f365caeeb3273aacea5d5d167019f0bbaf7abb3480c7cc5b38765fe9379b595fa0619154d090c743e2dcbcea5a383e4ec18  0072-dts-htc-leo-power-key-wakeup-and-sd-keep-power.patch
 1bb4c2ccfb2105baa0caacd70272c021e86ff79c28924c34384a55e92eae6766dedd94c240aec527464cb941bf2e49a82b598c139b9517bd692e22f426a700d4  0073-clk-qsd8250-quiet-clock-enable-disable-log.patch
 d37c0f7b539a2e2c5960402f591e7340650aab9f7d878869ea6e53368098afa2077f775dd3c3bfeacf9be572a683cc0a3fc42a7c6b6bec1e9acb5c55e89fe6a5  0074-clk-qsd8250-set-the-uart1dm-rate-with-sel-speed.patch
-13b3fb35bd2244bdc9755aacbb2fab5b4b4505e8580d709998d7e384df0d026d0a31a3fc5d8ad32a7c295cdbf47f7be2187fd9902447fef55a2a38433c732599  0076-soc-qcom-add-a-wake-up-alarm-for-suspend-to-idle.patch
+c7938753777ef65f55ac3d54c343032ff3523983b1369aecab153e46da5249ea7e12bd71bf346d99708c29264b3d96888d142e85efd2188061162fde887073bd  0076-soc-qcom-add-a-wake-up-alarm-for-suspend-to-idle.patch
 d3b4e5bfb087461d5f7641c9e5c4e8e4778eaac02006fdf14d91c5ae0600bf24a942b4b101305bbe11c08238823fc75486c1e7264d0c8c3e2c5d9e626b09112d  0077-dts-htc-leo-wake-up-alarm-node.patch
 7442932a22e90233b3d5ed00b80963e7ede95e48340331bdb3ede70c4dcc9d9781f2043fbe96532a35fe286f75a16e65980d14d1493171e8107f2b4ed741cb26  0080-drm-tiny-add-htcleo-mdp3-display-driver.patch
 3fcbc87ed6e0a97d16a77775f8837a39d1d92d892d31b1d0295988e13fc9439b1d653a69aea028589c4fb5b9dbafcc43491f0f857973d7754ae3dfd79914a5e4  0081-dts-htc-leo-mdp-node.patch

@@ -16,7 +16,7 @@ warning; not tried on the phone.
 ---
 --- /dev/null
 +++ b/drivers/soc/qcom/htcleo-wakealarm.c
-@@ -0,0 +1,272 @@
+@@ -0,0 +1,286 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Wake-up alarm for suspend-to-idle on the QSD8250 (HTC HD2).
@@ -85,6 +85,8 @@ warning; not tried on the phone.
 +	int irq;
 +	bool armed;
 +	u32 fired;
++	u32 start;
++	u32 ticks;
 +	spinlock_t lock;
 +};
 +
@@ -101,6 +103,16 @@ warning; not tried on the phone.
 +
 +	spin_lock_irqsave(&wa->lock, flags);
 +	was_armed = wa->armed;
++	/*
++	 * An edge left pending in the VIC by the previous alarm is delivered as
++	 * soon as the line is switched on again (seen on the phone, 1 Jan 2027:
++	 * the second alarm fired at once and the suspend had no alarm left). The
++	 * real match is when the counter has gone at least `ticks` past `start`.
++	 */
++	if (was_armed && wa_count(wa) - wa->start < wa->ticks) {
++		spin_unlock_irqrestore(&wa->lock, flags);
++		return IRQ_HANDLED;
++	}
 +	if (was_armed) {
 +		wa->armed = false;
 +		wa->fired++;
@@ -143,6 +155,8 @@ warning; not tried on the phone.
 +	wa_disarm_locked(wa);
 +	now = wa_count(wa);
 +	match = now + (u32)ticks;
++	wa->start = now;
++	wa->ticks = (u32)ticks;
 +	writel(match, wa->base + DGT_MATCH_VAL);
 +	wa->armed = true;
 +	enable_irq(wa->irq);
