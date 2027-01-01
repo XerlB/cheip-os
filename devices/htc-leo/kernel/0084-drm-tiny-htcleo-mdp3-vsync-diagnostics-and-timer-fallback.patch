@@ -156,7 +156,7 @@ Needs 0080. Build-checked only (W=1, no warning). Not tried on the phone.
 +	}
 +	if (n)
 +		seq_printf(s, "bit %2d: %d sets, interval min %llu avg %llu max %llu us, timeouts %d\n",
-+			   ilog2(bit), n, tmin / 1000, sum / n / 1000, tmax / 1000, timeouts);
++			   ilog2(bit), n, div_u64(tmin, 1000), div_u64(div_u64(sum, n), 1000), div_u64(tmax, 1000), timeouts);
 +	else
 +		seq_printf(s, "bit %2d: never set again after a clear (60 ms waits), timeouts %d\n",
 +			   ilog2(bit), timeouts);
