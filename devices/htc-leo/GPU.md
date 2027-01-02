@@ -403,3 +403,26 @@ anything at `0xA0000000` yet.
 | Mesa accepts the display driver name `htcleo-mdp3` | unknown (name list not read; probably no) |
 | GPU gives 1.5x to 3x on blend-heavy screens | estimate only |
 | RAM cost 15 to 30 MB | estimate only |
+
+## 11. Results on the phone (2 Jan 2027, image 18)
+
+- **Step 5 (clocks 55 and 56 critical, node still disabled): passed.** The
+  clock provider registers 13 clocks, no `modem did not answer`, no freeze.
+  `clk_summary`: `clk.55` and `clk.56` enable count 1, hardware enable `Y`.
+  `GLBL_CLK_ENA` (0xa8600000) reads `0x637bff2b` (bit 3 set). Other clock
+  controller words, as a reference: `+0x84` `0x280`, `+0x208` `0x3`, `+0x214`
+  `0x8c1`, `+0x218` `0`, `+0x284` `0x11f`, `+0x288` `0x1f`, `+0x290` `0x8a`.
+  So the modem accepts the two clock regimes from Linux.
+- **Step 6 (rail), replaced by a read: the GPU block is powered already.** With
+  the clocks on and no rail command, a user space read of the GPU registers
+  does not hang the bus and gives stable values: `PERIPHID0` (0xa0000fe0)
+  `0x3d`, `PERIPHID1` (0xa0000fe4) `0x60`, `PERIPHID2` (0xa0000fe8) `0x22`,
+  `PERIPHID3` and the rest `0`, register 1 (0xa0000004) `1`, `RBBM_STATUS`
+  (0xa0001740) `0x110`. Read twice, same values, heartbeat clean. So no rail
+  regulator is needed for now: the UEFI or the modem leaves the GPU rail on.
+  (The clocks were on in this test; a read with them off was not tried.)
+- **Step 7 prepared** (image 19): node `okay` (patch 0103), `msm` blacklisted
+  (loaded by hand with `modprobe msm`, heartbeat running), the shell kept on the
+  CPU by `/var/lib/cheip/gpu-ui-off` (device package), firmware files
+  `yamato_pm4.fw` (9220 bytes) and `yamato_pfp.fw` (1156 bytes) from the public
+  linux-firmware tree copied by hand to `/lib/firmware/qcom/`, not in git.
