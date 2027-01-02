@@ -1,0 +1,23 @@
+From: XerlB <xerlb@users.noreply.github.com>
+Subject: [PATCH] dts: htc-leo: enable the Adreno 200 GPU node (GPU.md step 7)
+
+The GPU block is powered and answers with clocks 55 and 56 on (image 18: the
+identification registers PERIPHID0/1/2 read 0x3d, 0x60, 0x22, stable, RBBM_STATUS
+0x110), so msm.ko can probe. The firmware files yamato_pm4.fw and yamato_pfp.fw
+are put into /lib/firmware/qcom/ by hand (public linux-firmware files, never in
+git). The shell is kept on the CPU by the marker /var/lib/cheip/gpu-ui-off
+(device package) until the GPU is known to work. If the probe misbehaves, set
+the node back to "disabled".
+---
+diff --git a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+index 6ca13e1..cf0e533 100644
+--- a/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
++++ b/arch/arm/boot/dts/qcom/qcom-qsd8250-htc-leo.dts
+@@ -282,6 +282,7 @@
+ 	 * driver yet) and both clocks already running when msm.ko probes.
+ 	 */
+ 	&gpu {
++		status = "okay";
+ 		clocks = <&qsd8250_clk 12>, <&qsd8250_clk 11>;
+ 	};
+ 

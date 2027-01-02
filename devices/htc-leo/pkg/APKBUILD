@@ -3,7 +3,7 @@
 maintainer="XerlB <xerlb@users.noreply.github.com>"
 pkgname=cheip-device-htc-leo
 pkgver=0.1
-pkgrel=12
+pkgrel=13
 pkgdesc="Cheip OS: HTC HD2 (htc-leo) device settings"
 url="https://github.com/cheipstudio-cmyk/cheip-os"
 arch="noarch"
@@ -18,6 +18,8 @@ package() {
 	install -Dm644 "$srcdir"/prefs.default "$pkgdir"/var/lib/cheip/prefs.default
 	# the I2C controller locks up when an address does not answer: no bus scan
 	install -Dm644 /dev/null "$pkgdir"/var/lib/cheip/no-i2cscan
+	# the shell stays on the CPU renderer even when a GPU render node shows up (GPU.md step 7)
+	install -Dm644 /dev/null "$pkgdir"/var/lib/cheip/gpu-ui-off
 	install -Dm644 "$srcdir"/modprobe-htc-leo.conf "$pkgdir"/etc/modprobe.d/91-htc-leo.conf
 	# the Wi-Fi driver often fails its first start at boot: load it once more
 	install -Dm755 "$srcdir"/htc-leo-wifi-reload.initd "$pkgdir"/etc/init.d/htc-leo-wifi-reload
