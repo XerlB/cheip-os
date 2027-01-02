@@ -426,3 +426,37 @@ anything at `0xA0000000` yet.
   CPU by `/var/lib/cheip/gpu-ui-off` (device package), firmware files
   `yamato_pm4.fw` (9220 bytes) and `yamato_pfp.fw` (1156 bytes) from the public
   linux-firmware tree copied by hand to `/lib/firmware/qcom/`, not in git.
+
+## 12. Results on the phone: the GPU works (2 Jan 2027, image 19)
+
+Image 19: GPU node `okay` (patch 0103), `msm` blacklisted and loaded by hand,
+`/var/lib/cheip/gpu-ui-off` present, firmware files copied by hand.
+
+- **Step 7, the probe: passed, no freeze.** `modprobe msm` (with
+  `allow_vram_carveout=0 vram=0`, the options of the shell's own
+  `cheip-gpu.conf` are for another SoC and are ignored or must not be used
+  here: 128 MB of carveout is a quarter of the RAM and the a2xx has its own
+  page table): `[drm] Initialized msm 1.13.0 for a0000000.gpu on minor 1`,
+  `loaded qcom/yamato_pm4.fw`, `loaded qcom/yamato_pfp.fw`, `Legacy firmware
+  detected, disabling protection support`, `Unable to find the OPP table.
+  Falling back to 200 MHz`, dummy regulators for `vdd` and `vddcx`. Then
+  `/dev/dri/renderD128` exists. The public linux-firmware `yamato_*.fw`
+  (i.MX53 build) **run on the QSD8250**: no hang of the command processor.
+- **Step 8, Mesa: passed.** Mesa 26.3.3 (Alpine): `eglinfo` gives vendor
+  `freedreno`, renderer `FD200`, `OpenGL ES 2.0 Mesa 26.3.3`, GLSL ES 1.0.16.
+  `tools/gpu/gltest.py` (Python ctypes, surfaceless EGL, one FBO, one shader,
+  `glReadPixels`) draws a gradient and the pixels are exactly right.
+  480x800, trivial shader: first frame 54 ms (shader compile, ring setup),
+  **7.3 ms per frame** without readback (60 frames), **21.4 ms per frame** with
+  `glReadPixels` of the whole 1.5 MB frame. 64x64: 0.4 ms per frame.
+- **Warning in the log:** at the first draw of each process the kernel prints
+  11 times `MH_INT: 00000001` / `MMU_PAGE_FAULT: 00000000` (address 0, within
+  10 ms, 36 in total over three runs). The picture is correct, so it looks like
+  a prefetch of an unbound address; not investigated. Interrupt 20 is a level
+  line and works (no storm, heartbeat `late=0ms`, `blk=0` through all runs).
+- **Not done:** the shell on the GPU (ways A and B of section 3 need a display
+  back end in the Slint backend and, for A, Mesa to know `htcleo-mdp3`; this is
+  shell work, not port work), `vram` and the RAM cost when a real UI runs,
+  bus clock vote, GPU frequency (the driver falls back to 200 MHz, the modem
+  refuses `SET_RATE`), suspend with the GPU probed, the `gpu-ui-off` marker and
+  the `msm` blacklist to remove when the shell knows how to use it.
