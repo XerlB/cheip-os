@@ -289,6 +289,7 @@ jobs:
               PW=cheip
               ADD=cheip-device-htc-leo,htc-leo-devel,xclip
               SUFFIX=-devel
+              NOSSHD=
             else
               # release: a random password, made now, never printed, never kept.
               # Nobody can log in with it; there is no sshd in this image.
@@ -296,8 +297,10 @@ jobs:
               echo "::add-mask::$PW"
               ADD=cheip-device-htc-leo,xclip
               SUFFIX=
+              # pmbootstrap enables sshd by default: the release must not have it
+              NOSSHD=--no-sshd
             fi
-            pmbootstrap -y install --zap --password "$PW" --add "$ADD" \
+            pmbootstrap -y install --zap $NOSSHD --password "$PW" --add "$ADD" \
               || { tail -n 120 "$WORK/log.txt" | sed "s/$PW/***/g"; exit 1; }
             rm -rf "out-$V" && mkdir -p "out-$V"
             pmbootstrap export "out-$V"
